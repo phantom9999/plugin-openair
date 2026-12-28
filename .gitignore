@@ -1,0 +1,8 @@
+.gradle/
+build/
+.idea/
+local.properties
+webview/node_modules/
+webview/dist/
+.DS_Store
+*.iml

@@ -1,0 +1,33 @@
+<idea-plugin>
+    <id>com.openair.plugin</id>
+    <name>OpenAir</name>
+    <vendor>OpenAir</vendor>
+    <description><![CDATA[
+        Modern Chat UI and multi-session management for coding agents (Claude Code, Codex, AGY) over ACP in CLion.
+    ]]></description>
+
+    <depends>com.intellij.modules.platform</depends>
+    <depends>com.intellij.modules.jcef</depends>
+
+    <extensions defaultExtensionNs="com.intellij">
+        <toolWindow id="OpenAir"
+                    anchor="right"
+                    icon="AllIcons.Toolwindows.ToolWindowMessages"
+                    factoryClass="com.openair.ide.toolwindow.OpenAirToolWindowFactory"/>
+
+        <fileEditorProvider implementation="com.openair.ide.editor.OpenAirFileEditorProvider"/>
+        <editorTabTitleProvider implementation="com.openair.ide.editor.OpenAirTabTitleProvider"/>
+    </extensions>
+
+    <actions>
+        <action id="OpenAir.NewTask"
+                class="com.openair.ide.actions.NewTaskAction"
+                text="New OpenAir Task"
+                description="Open a new OpenAir agent task tab in the editor area"
+                icon="AllIcons.General.Add">
+            <keyboard-shortcut keymap="$default" first-keystroke="control alt shift I"/>
+            <keyboard-shortcut keymap="Mac OS X 10.5+" first-keystroke="meta shift I"/>
+            <add-to-group group-id="ToolsMenu" anchor="last"/>
+        </action>
+    </actions>
+</idea-plugin>
