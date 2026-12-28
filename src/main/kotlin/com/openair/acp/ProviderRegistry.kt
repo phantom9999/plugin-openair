@@ -15,6 +15,9 @@ data class ProviderSpec(
     val env: Map<String, String> = emptyMap(),
     val loginHint: String,
     val loginCommand: List<String> = emptyList(),
+    val commandAliases: List<String> = emptyList(),
+    val installHint: String = "",
+    val commandOverridden: Boolean = false,
 ) {
     fun displayCommand(): String = (listOf(command) + args).joinToString(" ")
     fun loginCommandString(): String = loginCommand.joinToString(" ")
@@ -38,18 +41,22 @@ object ProviderRegistry {
         ProviderSpec(
             id = "claude-acp",
             name = "Claude Code",
-            command = "npx",
-            args = listOf("-y", "@agentclientprotocol/claude-agent-acp@0.97.0"),
+            command = "claude-agent-acp",
+            args = emptyList(),
             loginHint = "Run `claude auth login` in a terminal.",
             loginCommand = listOf("claude", "auth", "login"),
+            commandAliases = listOf("claude-acp", "claude-code-acp"),
+            installHint = "Install with `npm i -g @agentclientprotocol/claude-agent-acp` (or set Custom executable in Settings > Tools > OpenAir).",
         ),
         ProviderSpec(
             id = "codex-acp",
             name = "Codex",
-            command = "npx",
-            args = listOf("-y", "@agentclientprotocol/codex-acp@2.3.0"),
+            command = "codex-acp",
+            args = emptyList(),
             loginHint = "Run `codex login` in a terminal.",
             loginCommand = listOf("codex", "login"),
+            commandAliases = emptyList(),
+            installHint = "Install with `npm i -g @agentclientprotocol/codex-acp` (or set Custom executable in Settings > Tools > OpenAir).",
         ),
         ProviderSpec(
             id = "antigravity-acp",
@@ -58,6 +65,8 @@ object ProviderRegistry {
             args = listOf("acp"),
             loginHint = "Run `agy login` in a terminal.",
             loginCommand = listOf("agy", "login"),
+            commandAliases = listOf("antigravity"),
+            installHint = "Install Google Antigravity CLI (`agy`) or set Custom executable in Settings > Tools > OpenAir.",
         ),
     )
 
@@ -68,9 +77,13 @@ object ProviderRegistry {
             var cmd = base.command
             var args = base.args
             var env = base.env
+            var overridden = false
 
             fileOverrides[base.id]?.let { ov ->
-                ov.command?.takeIf { it.isNotBlank() }?.let { cmd = it }
+                ov.command?.takeIf { it.isNotBlank() }?.let {
+                    cmd = it
+                    overridden = true
+                }
                 args = (ov.args ?: args) + ov.extraArgs.orEmpty()
                 env = env + ov.env.orEmpty()
             }
@@ -78,7 +91,7 @@ object ProviderRegistry {
             settingsState?.providers?.get(base.id)?.let { ui ->
                 ui.customExecutable.trim().takeIf { it.isNotEmpty() }?.let {
                     cmd = it
-                    // Custom direct binary usually still needs default args unless empty; keep base args.
+                    overridden = true
                 }
                 val extra = OpenAirSettings.parseArgs(ui.extraArgs)
                 if (extra.isNotEmpty()) {
@@ -90,19 +103,27 @@ object ProviderRegistry {
                 }
             }
 
-            base.copy(command = cmd, args = args, env = env)
+            base.copy(command = cmd, args = args, env = env, commandOverridden = overridden)
         }
     }
 
     fun findSpec(id: String): ProviderSpec? = listSpecs().firstOrNull { it.id == id }
 
-    fun isInstalled(spec: ProviderSpec): Boolean =
-        ShellEnvResolver.findExecutable(spec.command, spec.env) != null
+    fun findInstalledExecutable(spec: ProviderSpec): String? {
+        val candidates = if (spec.commandOverridden) {
+            listOf(spec.command)
+        } else {
+            listOf(spec.command) + spec.commandAliases
+        }
+        return candidates.firstNotNullOfOrNull { ShellEnvResolver.findExecutable(it, spec.env) }
+    }
+
+    fun isInstalled(spec: ProviderSpec): Boolean = findInstalledExecutable(spec) != null
 
     fun resolveCommandLine(spec: ProviderSpec): List<String> {
-        val resolved = ShellEnvResolver.findExecutable(spec.command, spec.env)
+        val resolved = findInstalledExecutable(spec)
             ?: throw IllegalStateException(
-                "Command '${spec.command}' not found on PATH. Please install ${spec.name} or configure a custom path. ${spec.loginHint}",
+                "Command '${spec.command}' not found on PATH. ${spec.installHint.ifBlank { "Please install ${spec.name} or configure a custom path." }} ${spec.loginHint}",
             )
         return listOf(resolved) + spec.args
     }

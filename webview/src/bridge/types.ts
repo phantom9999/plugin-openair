@@ -92,6 +92,33 @@ export interface ProjectFileMatch {
   name: string;
 }
 
+export interface GitRepoInfo {
+  isGit: boolean;
+  currentBranch?: string | null;
+  branches: string[];
+}
+
+export interface AgentFormOption {
+  value: string;
+  label: string;
+  description?: string;
+}
+
+export interface AgentFormField {
+  name: string;
+  title: string;
+  description?: string;
+  required?: boolean;
+  kind: "text" | "number" | "integer" | "boolean" | "choice" | "choices" | string;
+  options: AgentFormOption[];
+  defaultValues?: string[];
+}
+
+export interface AgentUrlElicitation {
+  elicitationId: string;
+  url: string;
+}
+
 export interface AgentQueued {
   id: string;
   text: string;
@@ -118,7 +145,17 @@ export interface AgentPermissionOption {
 }
 
 export interface AgentEntry {
-  type: "user" | "agent" | "thought" | "tool" | "plan" | "permission" | "notice" | "error";
+  type:
+    | "user"
+    | "agent"
+    | "thought"
+    | "tool"
+    | "plan"
+    | "permission"
+    | "subagent"
+    | "elicitation"
+    | "notice"
+    | "error";
   text?: string | null;
   attachments?: string[] | null;
   images?: AgentImage[] | null;
@@ -140,6 +177,15 @@ export interface AgentEntry {
   permissionId?: number | null;
   options?: AgentPermissionOption[] | null;
   chosen?: string | null;
+  subagentId?: string | null;
+  subagentStatus?: string | null;
+  prompt?: string | null;
+  reply?: string | null;
+  toolsCount?: number | null;
+  activity?: string | null;
+  elicitationId?: number | null;
+  formFields?: AgentFormField[] | null;
+  urlElicitation?: AgentUrlElicitation | null;
   severity?: string | null;
   message?: string | null;
   warning?: boolean | null;
@@ -152,6 +198,10 @@ export interface AgentTask {
   model?: string | null;
   status: AgentStatus;
   cwd: string;
+  isolation?: "local" | "worktree" | string;
+  branch?: string | null;
+  baseBranch?: string | null;
+  applied?: boolean;
   remoteSessionId?: string | null;
   config: AgentConfigOption[];
   commands: AgentCommand[];
@@ -190,6 +240,7 @@ export interface InitPayload {
   task?: AgentTask | null;
   entries?: AgentEntry[] | null;
   changes?: AgentChange[] | null;
+  gitInfo?: GitRepoInfo | null;
 }
 
 export type WebToHostMessage =
@@ -205,6 +256,8 @@ export type WebToHostMessage =
       config: AgentConfigChoice[];
       files?: string[];
       images?: AgentImage[];
+      isolation?: "local" | "worktree";
+      baseBranch?: string | null;
     }
   | {
       type: "sendMessage";
@@ -216,6 +269,18 @@ export type WebToHostMessage =
     }
   | { type: "stopTurn"; taskId: string }
   | { type: "answerPermission"; taskId: string; permissionId: number; optionId: string | null }
+  | {
+      type: "answerElicitation";
+      taskId: string;
+      elicitationId: number;
+      action: "accept" | "decline" | "cancel";
+      values?: Record<string, unknown>;
+    }
+  | { type: "getSubagentEntries"; id: string; taskId: string; subagentId: string }
+  | { type: "forkTask"; id: string; taskId: string; entryIndex?: number | null }
+  | { type: "rollbackToEntry"; id: string; taskId: string; entryIndex: number }
+  | { type: "retryLastTurn"; taskId: string }
+  | { type: "applyWorktree"; id: string; taskId: string }
   | { type: "setTaskConfig"; taskId: string; optionId: string; value: string }
   | { type: "removeQueued"; taskId: string; queueId: string }
   | { type: "sendQueuedNow"; taskId: string; queueId: string }
@@ -233,6 +298,7 @@ export type HostToWebMessage =
   | { type: "taskUpdated"; payload: AgentTask }
   | { type: "entriesUpdated"; payload: { taskId: string; entries: AgentEntry[] } }
   | { type: "changesUpdated"; payload: { taskId: string; changes: AgentChange[] } }
+  | { type: "subagentEntriesUpdated"; payload: { taskId: string; subagentId: string; entries: AgentEntry[] } }
   | { type: "insertContext"; payload: { snippet: string } }
   | { type: "focusComposer" }
   | { type: "cycleThoughtLevel" }

@@ -69,13 +69,21 @@ class OpenAirToolWindowFactory : ToolWindowFactory, DumbAware {
 
         val headerActions = JBPanel<JBPanel<*>>(BorderLayout(JBUI.scale(4), 0)).apply {
             isOpaque = false
-            add(JButton(AllIcons.General.Settings).apply {
-                toolTipText = "OpenAir Settings"
-                addActionListener {
-                    ShowSettingsUtil.getInstance()
-                        .showSettingsDialog(project, OpenAirSettingsConfigurable::class.java)
-                }
-            }, BorderLayout.WEST)
+            val utilRow = JBPanel<JBPanel<*>>(BorderLayout(JBUI.scale(2), 0)).apply {
+                isOpaque = false
+                add(JButton("Import").apply {
+                    toolTipText = "Import external ACP session"
+                    addActionListener { ImportSessionsDialog(project).show() }
+                }, BorderLayout.WEST)
+                add(JButton(AllIcons.General.Settings).apply {
+                    toolTipText = "OpenAir Settings"
+                    addActionListener {
+                        ShowSettingsUtil.getInstance()
+                            .showSettingsDialog(project, OpenAirSettingsConfigurable::class.java)
+                    }
+                }, BorderLayout.EAST)
+            }
+            add(utilRow, BorderLayout.WEST)
             add(JButton("New Task", AllIcons.General.Add).apply {
                 addActionListener { editorService.openNewTask() }
             }, BorderLayout.EAST)

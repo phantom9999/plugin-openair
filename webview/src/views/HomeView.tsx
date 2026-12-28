@@ -21,6 +21,8 @@ export function HomeView({
   });
   const [prompt, setPrompt] = useState("");
   const [images, setImages] = useState<AgentImage[]>([]);
+  const [isolation, setIsolation] = useState<"local" | "worktree">("local");
+  const [baseBranch, setBaseBranch] = useState<string>(init.gitInfo?.currentBranch ?? "");
   const [choicesByProvider, setChoicesByProvider] = useState<Record<string, Record<string, string>>>({});
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -92,6 +94,8 @@ export function HomeView({
         config: configChoices,
         files,
         images,
+        isolation,
+        baseBranch: isolation === "worktree" ? baseBranch || null : null,
       }));
       setPrompt("");
       setImages([]);
@@ -200,6 +204,43 @@ export function HomeView({
             </button>
           }
         />
+
+        {init.gitInfo?.isGit && (
+          <div className="oa-worktree-row">
+            <label className="oa-config-toggle">
+              <input
+                type="radio"
+                name="oa-isolation"
+                checked={isolation === "local"}
+                onChange={() => setIsolation("local")}
+              />
+              <span>当前工作区{init.gitInfo.currentBranch ? ` (${init.gitInfo.currentBranch})` : ""}</span>
+            </label>
+            <label className="oa-config-toggle">
+              <input
+                type="radio"
+                name="oa-isolation"
+                checked={isolation === "worktree"}
+                onChange={() => setIsolation("worktree")}
+              />
+              <span>新 Git Worktree</span>
+            </label>
+            {isolation === "worktree" && init.gitInfo.branches.length > 0 && (
+              <select
+                className="oa-select"
+                value={baseBranch}
+                onChange={(e) => setBaseBranch(e.target.value)}
+                aria-label="基础分支"
+              >
+                {init.gitInfo.branches.map((b) => (
+                  <option key={b} value={b}>
+                    基于 {b}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+        )}
 
         {error && <div className="oa-banner oa-banner-err">{error}</div>}
       </div>

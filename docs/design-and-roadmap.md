@@ -2,7 +2,7 @@
 
 > **定位**：将 OpenIDEA「智能体（Agents）」的核心聊天与多会话体验移植到 JetBrains CLion，替代仅支持 TUI 的原生 Air 插件。  
 > **三大目标 Harness**：Claude Code、Codex、AGY（Google Antigravity），统一基于 **ACP（Agent Client Protocol）** 协议驱动。  
-> **状态**：M0 / M1 / M2 / M3 代码已完成，待本机编译与 CLion 实测验证。
+> **状态**：M0–M4 全部里程碑代码已完成，待本机编译与 CLion 端到端实测验证。
 
 ---
 

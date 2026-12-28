@@ -72,7 +72,7 @@ const MOCK_PROVIDERS: ProviderSnapshot[] = [
   {
     id: "claude-acp",
     name: "Claude Code",
-    command: "npx -y @agentclientprotocol/claude-agent-acp@0.97.0",
+    command: "claude-agent-acp",
     installed: true,
     loginHint: "Run `claude auth login` in a terminal.",
     agentVersion: "0.97.0",
@@ -108,7 +108,7 @@ const MOCK_PROVIDERS: ProviderSnapshot[] = [
   {
     id: "codex-acp",
     name: "Codex",
-    command: "npx -y @agentclientprotocol/codex-acp@2.3.0",
+    command: "codex-acp",
     installed: true,
     loginHint: "Run `codex login` in a terminal.",
     agentVersion: "2.3.0",
@@ -195,6 +195,7 @@ function handleMockMessage(msg: WebToHostMessage): void {
       task: window.location.hash === "#new" ? null : mockTask,
       entries: window.location.hash === "#new" ? null : mockEntries,
       changes: window.location.hash === "#new" ? [] : mockChanges,
+      gitInfo: { isGit: true, currentBranch: "main", branches: ["main", "develop"] },
       theme: dark
         ? {
             isDark: true,

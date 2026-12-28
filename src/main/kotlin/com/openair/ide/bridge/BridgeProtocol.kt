@@ -10,6 +10,7 @@ import com.openair.session.AgentEntry
 import com.openair.session.AgentImage
 import com.openair.session.AgentTask
 import com.openair.session.ProviderSnapshot
+import com.openair.vcs.GitRepoInfo
 import java.awt.Color
 
 data class ThemeTokens(
@@ -54,6 +55,7 @@ data class InitPayload(
     val task: AgentTask? = null,
     val entries: List<AgentEntry>? = null,
     val changes: List<AgentChange>? = null,
+    val gitInfo: GitRepoInfo? = null,
 )
 
 sealed interface WebToHostMessage {
@@ -68,6 +70,8 @@ sealed interface WebToHostMessage {
         val config: List<AgentConfigChoice>,
         val files: List<String> = emptyList(),
         val images: List<AgentImage> = emptyList(),
+        val isolation: String = "local",
+        val baseBranch: String? = null,
     ) : WebToHostMessage
     data class SendMessage(
         val id: String,
@@ -78,6 +82,17 @@ sealed interface WebToHostMessage {
     ) : WebToHostMessage
     data class StopTurn(val taskId: String) : WebToHostMessage
     data class AnswerPermission(val taskId: String, val permissionId: Int, val optionId: String?) : WebToHostMessage
+    data class AnswerElicitation(
+        val taskId: String,
+        val elicitationId: Int,
+        val action: String,
+        val values: Map<String, Any?> = emptyMap(),
+    ) : WebToHostMessage
+    data class GetSubagentEntries(val id: String, val taskId: String, val subagentId: String) : WebToHostMessage
+    data class ForkTask(val id: String, val taskId: String, val entryIndex: Int?) : WebToHostMessage
+    data class RollbackToEntry(val id: String, val taskId: String, val entryIndex: Int) : WebToHostMessage
+    data class RetryLastTurn(val taskId: String) : WebToHostMessage
+    data class ApplyWorktree(val id: String, val taskId: String) : WebToHostMessage
     data class SetTaskConfig(val taskId: String, val optionId: String, val value: String) : WebToHostMessage
     data class RemoveQueued(val taskId: String, val queueId: String) : WebToHostMessage
     data class SendQueuedNow(val taskId: String, val queueId: String) : WebToHostMessage
@@ -121,6 +136,8 @@ object BridgeProtocol {
                     config = choices,
                     files = parseStringList(obj.get("files")),
                     images = parseImages(obj.get("images")),
+                    isolation = obj.get("isolation")?.takeIf { !it.isJsonNull }?.asString ?: "local",
+                    baseBranch = obj.get("baseBranch")?.takeIf { !it.isJsonNull }?.asString,
                 )
             }
             "sendMessage" -> WebToHostMessage.SendMessage(
@@ -137,6 +154,40 @@ object BridgeProtocol {
                 taskId = obj.get("taskId")?.asString ?: "",
                 permissionId = obj.get("permissionId")?.asInt ?: 0,
                 optionId = obj.get("optionId")?.takeIf { !it.isJsonNull }?.asString,
+            )
+            "answerElicitation" -> {
+                val valuesMap = LinkedHashMap<String, Any?>()
+                obj.get("values")?.takeIf(JsonElement::isJsonObject)?.asJsonObject?.entrySet()?.forEach { (k, v) ->
+                    valuesMap[k] = jsonToAny(v)
+                }
+                WebToHostMessage.AnswerElicitation(
+                    taskId = obj.get("taskId")?.asString ?: "",
+                    elicitationId = obj.get("elicitationId")?.asInt ?: 0,
+                    action = obj.get("action")?.asString ?: "cancel",
+                    values = valuesMap,
+                )
+            }
+            "getSubagentEntries" -> WebToHostMessage.GetSubagentEntries(
+                id = obj.get("id")?.asString ?: "",
+                taskId = obj.get("taskId")?.asString ?: "",
+                subagentId = obj.get("subagentId")?.asString ?: "",
+            )
+            "forkTask" -> WebToHostMessage.ForkTask(
+                id = obj.get("id")?.asString ?: "",
+                taskId = obj.get("taskId")?.asString ?: "",
+                entryIndex = obj.get("entryIndex")?.takeIf { !it.isJsonNull && it.isJsonPrimitive }?.asInt,
+            )
+            "rollbackToEntry" -> WebToHostMessage.RollbackToEntry(
+                id = obj.get("id")?.asString ?: "",
+                taskId = obj.get("taskId")?.asString ?: "",
+                entryIndex = obj.get("entryIndex")?.asInt ?: 0,
+            )
+            "retryLastTurn" -> WebToHostMessage.RetryLastTurn(
+                taskId = obj.get("taskId")?.asString ?: "",
+            )
+            "applyWorktree" -> WebToHostMessage.ApplyWorktree(
+                id = obj.get("id")?.asString ?: "",
+                taskId = obj.get("taskId")?.asString ?: "",
             )
             "setTaskConfig" -> WebToHostMessage.SetTaskConfig(
                 taskId = obj.get("taskId")?.asString ?: "",
@@ -197,6 +248,20 @@ object BridgeProtocol {
             it.takeIf(JsonElement::isJsonPrimitive)?.asString?.trim()?.takeIf { s -> s.isNotEmpty() }
         }.orEmpty()
 
+    private fun jsonToAny(el: JsonElement): Any? = when {
+        el.isJsonNull -> null
+        el.isJsonArray -> el.asJsonArray.map { jsonToAny(it) }
+        el.isJsonPrimitive -> {
+            val p = el.asJsonPrimitive
+            when {
+                p.isBoolean -> p.asBoolean
+                p.isNumber -> p.asDouble
+                else -> p.asString
+            }
+        }
+        else -> el.toString()
+    }
+
     private fun parseImages(el: JsonElement?): List<AgentImage> =
         el?.takeIf(JsonElement::isJsonArray)?.asJsonArray?.mapNotNull { item ->
             val obj = item.takeIf(JsonElement::isJsonObject)?.asJsonObject ?: return@mapNotNull null
@@ -231,6 +296,14 @@ object BridgeProtocol {
             mapOf(
                 "type" to "changesUpdated",
                 "payload" to mapOf("taskId" to taskId, "changes" to changes),
+            ),
+        )
+
+    fun encodeSubagentEntriesUpdated(taskId: String, subagentId: String, entries: List<AgentEntry>): String =
+        gson.toJson(
+            mapOf(
+                "type" to "subagentEntriesUpdated",
+                "payload" to mapOf("taskId" to taskId, "subagentId" to subagentId, "entries" to entries),
             ),
         )
 

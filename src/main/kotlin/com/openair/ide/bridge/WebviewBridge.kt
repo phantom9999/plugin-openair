@@ -22,10 +22,12 @@ import com.openair.session.AgentTask
 import com.openair.session.ProviderSnapshot
 import com.openair.session.TaskManager
 import com.openair.session.TaskManagerListener
+import com.openair.vcs.WorktreeManager
 import org.cef.browser.CefBrowser
 import org.cef.browser.CefFrame
 import org.cef.handler.CefLoadHandlerAdapter
 import java.io.File
+import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicBoolean
 
 class WebviewBridge(
@@ -61,6 +63,12 @@ class WebviewBridge(
         override fun onChangesUpdated(taskId: String, changes: List<AgentChange>) {
             if (!file.isNewTask && file.taskId == taskId) {
                 sendJson(BridgeProtocol.encodeChangesUpdated(taskId, changes))
+            }
+        }
+
+        override fun onSubagentEntriesUpdated(taskId: String, subagentId: String, entries: List<AgentEntry>) {
+            if (!file.isNewTask && file.taskId == taskId) {
+                sendJson(BridgeProtocol.encodeSubagentEntriesUpdated(taskId, subagentId, entries))
             }
         }
     }
@@ -116,6 +124,9 @@ class WebviewBridge(
                 val currentTask = file.taskId?.let { taskManager.getTask(it) }
                 val currentEntries = file.taskId?.let { taskManager.getEntries(it) }
                 val currentChanges = file.taskId?.let { taskManager.getChanges(it) }
+                val gitInfo = if (file.isNewTask) {
+                    project.basePath?.let { WorktreeManager.inspectRepo(Path.of(it)) }
+                } else null
                 val init = InitPayload(
                     tabKind = if (file.isNewTask) "newTask" else "session",
                     taskId = file.taskId,
@@ -127,6 +138,7 @@ class WebviewBridge(
                     task = currentTask,
                     entries = currentEntries,
                     changes = currentChanges,
+                    gitInfo = gitInfo,
                 )
                 sendJson(BridgeProtocol.encodeInit(init), immediate = true)
                 flushPending()
@@ -159,7 +171,13 @@ class WebviewBridge(
                         files = msg.files,
                         images = msg.images,
                     )
-                    val created = taskManager.createTask(msg.providerId, payload, msg.config)
+                    val created = taskManager.createTask(
+                        providerId = msg.providerId,
+                        payload = payload,
+                        choices = msg.config,
+                        isolation = msg.isolation,
+                        baseBranch = msg.baseBranch,
+                    )
                     sendJson(BridgeProtocol.encodeResponse(msg.id, ok = true, result = mapOf("taskId" to created.id)))
                     ApplicationManager.getApplication().invokeLater {
                         if (!project.isDisposed) {
@@ -189,6 +207,44 @@ class WebviewBridge(
 
             is WebToHostMessage.AnswerPermission ->
                 taskManager.answerPermission(msg.taskId, msg.permissionId, msg.optionId)
+
+            is WebToHostMessage.AnswerElicitation ->
+                taskManager.answerElicitation(msg.taskId, msg.elicitationId, msg.action, msg.values)
+
+            is WebToHostMessage.GetSubagentEntries -> {
+                val list = taskManager.getSubagentEntries(msg.taskId, msg.subagentId)
+                sendJson(BridgeProtocol.encodeResponse(msg.id, ok = true, result = list))
+            }
+
+            is WebToHostMessage.ForkTask -> {
+                try {
+                    val forked = taskManager.forkTask(msg.taskId, msg.entryIndex)
+                    sendJson(BridgeProtocol.encodeResponse(msg.id, ok = true, result = mapOf("taskId" to forked.id)))
+                    ApplicationManager.getApplication().invokeLater {
+                        if (!project.isDisposed) {
+                            project.service<OpenAirEditorService>().openSession(forked.id, forked.title)
+                        }
+                    }
+                } catch (e: Exception) {
+                    sendJson(BridgeProtocol.encodeResponse(msg.id, ok = false, error = e.message))
+                }
+            }
+
+            is WebToHostMessage.RollbackToEntry -> {
+                val text = taskManager.rollbackToEntry(msg.taskId, msg.entryIndex)
+                sendJson(BridgeProtocol.encodeResponse(msg.id, ok = true, result = mapOf("text" to text)))
+            }
+
+            is WebToHostMessage.RetryLastTurn -> taskManager.retryLastTurn(msg.taskId)
+
+            is WebToHostMessage.ApplyWorktree -> {
+                try {
+                    val count = taskManager.applyWorktreeChanges(msg.taskId)
+                    sendJson(BridgeProtocol.encodeResponse(msg.id, ok = true, result = mapOf("applied" to count)))
+                } catch (e: Exception) {
+                    sendJson(BridgeProtocol.encodeResponse(msg.id, ok = false, error = e.message))
+                }
+            }
 
             is WebToHostMessage.SetTaskConfig ->
                 taskManager.setTaskConfig(msg.taskId, msg.optionId, msg.value)

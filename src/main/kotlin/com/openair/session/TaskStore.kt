@@ -32,13 +32,13 @@ class TaskStore(projectPath: String) {
                         saved.task
                     }
                     val normalizedEntries = saved.entries.map { entry ->
-                        if (entry.type == "permission" && entry.chosen == null) {
+                        if ((entry.type == "permission" || entry.type == "elicitation") && entry.chosen == null) {
                             entry.copy(chosen = "Cancelled")
                         } else {
                             entry
                         }
                     }
-                    result.add(SavedTask(normalizedTask, normalizedEntries))
+                    result.add(SavedTask(normalizedTask, normalizedEntries, saved.subagents.orEmpty()))
                 } catch (_: Exception) {
                     // Skip corrupted task files gracefully.
                 }
@@ -47,12 +47,16 @@ class TaskStore(projectPath: String) {
         return result.sortedByDescending { it.task.updatedMs }
     }
 
-    fun save(task: AgentTask, entries: List<AgentEntry>) {
+    fun save(
+        task: AgentTask,
+        entries: List<AgentEntry>,
+        subagents: Map<String, List<AgentEntry>> = emptyMap(),
+    ) {
         try {
             Files.createDirectories(tasksDir)
             val target = tasksDir.resolve("${safeId(task.id)}.json")
             val tmp = tasksDir.resolve("${safeId(task.id)}.json.tmp")
-            val payload = gson.toJson(SavedTask(task, entries))
+            val payload = gson.toJson(SavedTask(task, entries, subagents.takeIf { it.isNotEmpty() }))
             Files.writeString(tmp, payload)
             Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
         } catch (_: Exception) {

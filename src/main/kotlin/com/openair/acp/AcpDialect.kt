@@ -27,6 +27,12 @@ data class Negotiated(
     val supportsEmbeddedContext: Boolean
         get() = capabilities.obj("promptCapabilities")?.bool("embeddedContext") == true
 
+    val supportsMcpStdio: Boolean
+        get() = capabilities.obj("mcpCapabilities")?.bool("stdio") ?: (generation == 1)
+
+    val supportsMcpHttp: Boolean
+        get() = capabilities.obj("mcpCapabilities")?.bool("http") == true
+
     val supportsFork: Boolean
         get() = hasSessionCapability("fork")
 

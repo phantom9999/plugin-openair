@@ -14,13 +14,22 @@ import com.openair.acp.str
 class TimelineReducer(initialEntries: List<AgentEntry> = emptyList()) {
     private val entries = initialEntries.toMutableList()
     private val toolsById = HashMap<String, Int>()
+    private val subagentsById = HashMap<String, Int>()
     private var planIndex: Int? = null
     private var sealed = false
 
     init {
+        rebuildIndexes()
+    }
+
+    private fun rebuildIndexes() {
+        toolsById.clear()
+        subagentsById.clear()
+        planIndex = null
         entries.forEachIndexed { idx, entry ->
             when (entry.type) {
                 "tool" -> entry.id?.let { toolsById[it] = idx }
+                "subagent" -> entry.subagentId?.let { subagentsById[it] = idx }
                 "plan" -> planIndex = idx
             }
         }
@@ -65,13 +74,86 @@ class TimelineReducer(initialEntries: List<AgentEntry> = emptyList()) {
         var changed = false
         for (i in entries.indices) {
             val e = entries[i]
-            if (e.type == "permission" && e.chosen == null) {
+            if ((e.type == "permission" || e.type == "elicitation") && e.chosen == null) {
                 entries[i] = e.copy(chosen = "Cancelled")
                 changed = true
             }
         }
         return changed
     }
+
+    fun pushElicitation(
+        elicitationId: Int,
+        title: String,
+        fields: List<AgentFormField>?,
+        urlElicitation: AgentUrlElicitation?,
+    ) {
+        sealed = true
+        entries.add(AgentEntry.elicitation(elicitationId, title, fields, urlElicitation))
+    }
+
+    fun resolveElicitation(elicitationId: Int, chosenLabel: String): Boolean {
+        val idx = entries.indexOfLast { it.type == "elicitation" && it.elicitationId == elicitationId }
+        if (idx < 0) return false
+        entries[idx] = entries[idx].copy(chosen = chosenLabel)
+        return true
+    }
+
+    fun upsertSubagent(subagentId: String, update: JsonObject): Boolean {
+        val stateObj = update.obj("state")
+        val status = when (stateObj?.str("state")) {
+            "running" -> "running"
+            "idle" -> when (stateObj.str("stopReason")) {
+                "error" -> "failed"
+                "cancelled" -> "cancelled"
+                else -> "done"
+            }
+            else -> null
+        }
+        val existingIdx = subagentsById[subagentId]
+        if (existingIdx == null) {
+            val card = AgentEntry.subagent(
+                subagentId = subagentId,
+                title = update.str("title"),
+                description = update.str("description"),
+                subagentStatus = status ?: "running",
+            )
+            subagentsById[subagentId] = entries.size
+            entries.add(card)
+            return true
+        }
+        val prev = entries[existingIdx]
+        val nextStatus = status ?: prev.subagentStatus ?: "running"
+        val endedMs = if (nextStatus != "running") (prev.endedMs ?: System.currentTimeMillis()) else null
+        entries[existingIdx] = prev.copy(
+            title = update.str("title") ?: prev.title,
+            description = update.str("description") ?: prev.description,
+            subagentStatus = nextStatus,
+            endedMs = endedMs,
+        )
+        return true
+    }
+
+    fun updateSubagentStats(subagentId: String, toolsCount: Int, activity: String?, reply: String?) {
+        val idx = subagentsById[subagentId] ?: return
+        val prev = entries[idx]
+        entries[idx] = prev.copy(
+            toolsCount = toolsCount,
+            activity = activity ?: prev.activity,
+            reply = reply ?: prev.reply,
+        )
+    }
+
+    fun truncateBefore(entryIndex: Int): String? {
+        if (entryIndex !in entries.indices) return null
+        val text = if (entries[entryIndex].type == "user") entries[entryIndex].text else null
+        entries.subList(entryIndex, entries.size).clear()
+        rebuildIndexes()
+        sealed = true
+        return text
+    }
+
+    fun lastUserText(): String? = entries.lastOrNull { it.type == "user" }?.text
 
     fun pushError(message: String, warning: Boolean = false) {
         sealed = true
@@ -143,6 +225,11 @@ class TimelineReducer(initialEntries: List<AgentEntry> = emptyList()) {
                     ),
                 )
                 true
+            }
+
+            "subagent_update" -> {
+                val subId = update.str("sessionId") ?: return false
+                upsertSubagent(subId, update)
             }
 
             else -> false

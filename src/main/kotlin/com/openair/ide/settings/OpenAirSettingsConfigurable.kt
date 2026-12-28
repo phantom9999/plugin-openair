@@ -45,6 +45,10 @@ class OpenAirSettingsConfigurable : SearchableConfigurable {
     )
 
     private val providerFields = mutableListOf<ProviderFields>()
+    private val mcpArea = JBTextArea(10, 50).apply {
+        lineWrap = false
+        emptyText.text = """{ "mcpServers": { "my-server": { "command": "npx", "args": ["-y", "..."] } } }"""
+    }
     private var rootPanel: JBPanel<JBPanel<*>>? = null
 
     override fun getId(): String = "com.openair.settings"
@@ -98,6 +102,24 @@ class OpenAirSettingsConfigurable : SearchableConfigurable {
             tabs.addTab(spec.name, form)
         }
 
+        val validateBtn = JButton("Validate JSON").apply {
+            addActionListener {
+                val err = OpenAirSettings.validateMcpServersJson(mcpArea.text)
+                if (err == null) {
+                    Messages.showInfoMessage(rootPanel, "MCP servers JSON is valid.", "MCP Validation")
+                } else {
+                    Messages.showErrorDialog(rootPanel, err, "Invalid MCP JSON")
+                }
+            }
+        }
+        val mcpPanel = JBPanel<JBPanel<*>>(BorderLayout(0, JBUI.scale(8))).apply {
+            border = JBUI.Borders.empty(10, 12)
+            add(JBLabel("External MCP servers passed to ACP sessions (supports stdio command/args/env and http url/headers):"), BorderLayout.NORTH)
+            add(JBScrollPane(mcpArea), BorderLayout.CENTER)
+            add(JBPanel<JBPanel<*>>(FlowLayout(FlowLayout.LEFT, 0, 0)).apply { add(validateBtn) }, BorderLayout.SOUTH)
+        }
+        tabs.addTab("MCP Servers", mcpPanel)
+
         val root = JBPanel<JBPanel<*>>(BorderLayout(0, JBUI.scale(10))).apply {
             add(generalPanel, BorderLayout.NORTH)
             add(tabs, BorderLayout.CENTER)
@@ -116,6 +138,7 @@ class OpenAirSettingsConfigurable : SearchableConfigurable {
         }
         if (state.defaultApprovalMode != chosenApproval) return true
         if (state.idleReleaseMinutes != idleSpinner.number) return true
+        if (state.mcpServersJson.trim() != mcpArea.text.trim()) return true
 
         for (pf in providerFields) {
             val saved = state.providers[pf.spec.id] ?: OpenAirSettings.ProviderOverrideState()
@@ -134,6 +157,7 @@ class OpenAirSettingsConfigurable : SearchableConfigurable {
             OpenAirSettings.APPROVAL_ASK
         }
         state.idleReleaseMinutes = idleSpinner.number.coerceIn(0, 1440)
+        state.mcpServersJson = mcpArea.text.trim()
         for (pf in providerFields) {
             val ov = state.providers.getOrPut(pf.spec.id) { OpenAirSettings.ProviderOverrideState() }
             ov.customExecutable = pf.executableField.text.trim()
@@ -153,6 +177,7 @@ class OpenAirSettingsConfigurable : SearchableConfigurable {
         val state = settings.state
         approvalCombo.selectedIndex = if (state.defaultApprovalMode == OpenAirSettings.APPROVAL_BYPASS) 1 else 0
         idleSpinner.number = state.idleReleaseMinutes.coerceIn(0, 1440)
+        mcpArea.text = state.mcpServersJson
         for (pf in providerFields) {
             val saved = state.providers[pf.spec.id] ?: OpenAirSettings.ProviderOverrideState()
             pf.executableField.text = saved.customExecutable
@@ -166,12 +191,13 @@ class OpenAirSettingsConfigurable : SearchableConfigurable {
         val latest = ProviderRegistry.listSpecs().associateBy { it.id }
         for (pf in providerFields) {
             val spec = latest[pf.spec.id] ?: pf.spec
-            val found = ShellEnvResolver.findExecutable(spec.command, spec.env)
+            val found = ProviderRegistry.findInstalledExecutable(spec)
             if (found != null) {
                 pf.statusLabel.text = "Found: $found"
                 pf.statusLabel.foreground = JBColor(0x1a7f37, 0x3fb950)
             } else {
-                pf.statusLabel.text = "Not found on PATH (${spec.command}). ${spec.loginHint}"
+                val hint = spec.installHint.ifBlank { spec.loginHint }
+                pf.statusLabel.text = "Not found on PATH (${spec.command}). $hint"
                 pf.statusLabel.foreground = JBColor(0x9a6700, 0xd29922)
             }
         }

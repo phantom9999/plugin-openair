@@ -15,11 +15,13 @@ import com.openair.acp.AcpEventListener
 import com.openair.acp.ModelDiscoveryService
 import com.openair.acp.ProviderRegistry
 import com.openair.acp.arr
+import com.openair.acp.bool
 import com.openair.acp.obj
 import com.openair.acp.str
 import com.openair.settings.OpenAirSettings
 import com.openair.vcs.ChangeTracker
 import com.openair.vcs.NativeDiffOpener
+import com.openair.vcs.WorktreeManager
 import java.nio.file.Path
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
@@ -35,6 +37,7 @@ interface TaskManagerListener {
     fun onTasksChanged() {}
     fun onTaskUpdated(task: AgentTask) {}
     fun onEntriesUpdated(taskId: String, entries: List<AgentEntry>) {}
+    fun onSubagentEntriesUpdated(taskId: String, subagentId: String, entries: List<AgentEntry>) {}
     fun onChangesUpdated(taskId: String, changes: List<AgentChange>) {}
     fun onTaskDeleted(taskId: String) {}
     fun onProvidersChanged(providers: List<ProviderSnapshot>) {}
@@ -72,6 +75,8 @@ class TaskManager(private val project: Project) : Disposable {
         val lock = Any()
         @Volatile var live: LiveSession? = null
         val pendingPermissions = ConcurrentHashMap<Int, PendingPermission>()
+        val pendingElicitations = ConcurrentHashMap<Int, CompletableFuture<JsonObject>>()
+        val subagents = ConcurrentHashMap<String, TimelineReducer>()
         var pendingChoices: MutableList<AgentConfigChoice> = mutableListOf()
         var flushFuture: ScheduledFuture<*>? = null
         var saveFuture: ScheduledFuture<*>? = null
@@ -82,7 +87,11 @@ class TaskManager(private val project: Project) : Disposable {
 
     init {
         for (saved in store.loadAll()) {
-            tasks[saved.task.id] = TaskHolder(saved.task, TimelineReducer(saved.entries))
+            val holder = TaskHolder(saved.task, TimelineReducer(saved.entries))
+            saved.subagents.orEmpty().forEach { (subId, list) ->
+                holder.subagents[subId] = TimelineReducer(list)
+            }
+            tasks[saved.task.id] = holder
         }
     }
 
@@ -103,6 +112,197 @@ class TaskManager(private val project: Project) : Disposable {
     fun getEntries(taskId: String): List<AgentEntry> = tasks[taskId]?.let { h ->
         synchronized(h.lock) { h.timeline.snapshot() }
     }.orEmpty()
+
+    fun getSubagentEntries(taskId: String, subagentId: String): List<AgentEntry> =
+        tasks[taskId]?.let { h ->
+            val sub = h.subagents[subagentId] ?: return emptyList()
+            synchronized(h.lock) { sub.snapshot() }
+        }.orEmpty()
+
+    fun applyWorktreeChanges(taskId: String): Int {
+        val holder = tasks[taskId] ?: return 0
+        val projectRoot = project.basePath?.let { Path.of(it) } ?: return 0
+        val task = holder.task
+        if (task.isolation != "worktree") return 0
+        val count = WorktreeManager.applyWorktreeChangesToMain(projectRoot, Path.of(task.cwd), task.baseBranch)
+        if (count > 0) {
+            synchronized(holder.lock) {
+                holder.task = holder.task.copy(applied = true, updatedMs = System.currentTimeMillis())
+            }
+            scheduleSave(holder)
+            notifyTaskUpdated(holder)
+        }
+        return count
+    }
+
+    fun forkTask(taskId: String, entryIndex: Int?): AgentTask {
+        val source = tasks[taskId] ?: throw IllegalArgumentException("Task not found: $taskId")
+        val now = System.currentTimeMillis()
+        val newId = "task-${UUID.randomUUID().toString().take(8)}"
+        val copiedEntries: List<AgentEntry>
+        val srcTask: AgentTask
+        synchronized(source.lock) {
+            srcTask = source.task
+            val all = source.timeline.snapshot()
+            copiedEntries = if (entryIndex != null && entryIndex in all.indices) {
+                all.subList(0, entryIndex + 1).toList()
+            } else {
+                all
+            }
+        }
+        val forkedRemoteId = source.live?.let { live ->
+            if (live.client.negotiated.supportsFork) {
+                runCatching {
+                    live.client.forkSession(live.remoteSessionId, Path.of(srcTask.cwd))
+                        .get(SESSION_OPEN_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                        .str("sessionId")
+                }.getOrNull()
+            } else null
+        }
+        val forked = srcTask.copy(
+            id = newId,
+            title = "${srcTask.title} (branch)",
+            status = AgentStatus.READY,
+            remoteSessionId = forkedRemoteId,
+            queue = emptyList(),
+            unread = false,
+            error = null,
+            createdMs = now,
+            updatedMs = now,
+        )
+        val holder = TaskHolder(forked, TimelineReducer(copiedEntries))
+        tasks[newId] = holder
+        persistNow(holder)
+        notifyTasksChanged()
+        notifyEntries(holder)
+        return forked
+    }
+
+    fun rollbackToEntry(taskId: String, entryIndex: Int): String? {
+        val holder = tasks[taskId] ?: return null
+        if (holder.task.status.isBusy()) {
+            stopTurn(taskId)
+        }
+        val text = synchronized(holder.lock) {
+            val removed = holder.timeline.truncateBefore(entryIndex)
+            holder.task = holder.task.copy(
+                status = AgentStatus.READY,
+                error = null,
+                updatedMs = System.currentTimeMillis(),
+            )
+            removed
+        }
+        scheduleSave(holder)
+        notifyEntries(holder)
+        notifyTaskUpdated(holder)
+        notifyTasksChanged()
+        return text
+    }
+
+    fun retryLastTurn(taskId: String) {
+        val holder = tasks[taskId] ?: return
+        val lastText = synchronized(holder.lock) { holder.timeline.lastUserText() } ?: return
+        sendMessage(taskId, lastText)
+    }
+
+    fun listExternalSessions(providerId: String): List<ExternalSessionInfo> {
+        val spec = ProviderRegistry.findSpec(providerId) ?: return emptyList()
+        val cwd = project.basePath?.let { Path.of(it) } ?: Path.of(System.getProperty("user.home"))
+        val listener = object : AcpEventListener {
+            override fun onSessionUpdate(sessionId: String, update: JsonObject) {}
+            override fun onPermissionRequest(sessionId: String, params: JsonObject): JsonObject =
+                JsonObject().apply {
+                    add("outcome", JsonObject().apply { addProperty("outcome", "cancelled") })
+                }
+        }
+        val client = AcpClient.connect(spec, cwd, listener)
+        client.use { c ->
+            if (!c.negotiated.supportsList) return emptyList()
+            val resp = c.listSessions(cwd).get(15, TimeUnit.SECONDS)
+            return resp.arr("sessions")?.mapNotNull { el ->
+                val obj = el.takeIf(JsonElement::isJsonObject)?.asJsonObject ?: return@mapNotNull null
+                val sid = obj.str("sessionId") ?: return@mapNotNull null
+                ExternalSessionInfo(
+                    providerId = spec.id,
+                    sessionId = sid,
+                    title = obj.str("title")?.takeIf { it.isNotBlank() } ?: sid,
+                    cwd = obj.str("cwd") ?: cwd.toString(),
+                    updatedMs = obj.get("updatedAt")?.takeIf(JsonElement::isJsonPrimitive)?.asString?.let {
+                        runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull()
+                    },
+                )
+            }.orEmpty()
+        }
+    }
+
+    fun importExternalSession(info: ExternalSessionInfo): AgentTask {
+        val now = System.currentTimeMillis()
+        val id = "task-${UUID.randomUUID().toString().take(8)}"
+        val task = AgentTask(
+            id = id,
+            title = info.title,
+            provider = info.providerId,
+            status = AgentStatus.READY,
+            cwd = info.cwd.ifBlank { project.basePath ?: System.getProperty("user.home") },
+            remoteSessionId = info.sessionId,
+            config = discovery.cachedConfig(info.providerId),
+            createdMs = info.updatedMs ?: now,
+            updatedMs = info.updatedMs ?: now,
+        )
+        val holder = TaskHolder(task, TimelineReducer())
+        tasks[id] = holder
+        persistNow(holder)
+        notifyTasksChanged()
+        return task
+    }
+
+    fun answerElicitation(
+        taskId: String,
+        elicitationId: Int,
+        action: String,
+        values: Map<String, Any?> = emptyMap(),
+    ) {
+        val holder = tasks[taskId] ?: return
+        val future = holder.pendingElicitations.remove(elicitationId) ?: return
+        val reply = JsonObject().apply {
+            addProperty("action", action)
+            if (action == "accept" && values.isNotEmpty()) {
+                val content = JsonObject()
+                for ((k, v) in values) {
+                    when (v) {
+                        is Boolean -> content.addProperty(k, v)
+                        is Number -> content.addProperty(k, v)
+                        is List<*> -> {
+                            val arr = JsonArray()
+                            v.forEach { if (it != null) arr.add(it.toString()) }
+                            content.add(k, arr)
+                        }
+                        null -> Unit
+                        else -> content.addProperty(k, v.toString())
+                    }
+                }
+                add("content", content)
+            }
+        }
+        val label = when (action) {
+            "accept" -> "Submitted"
+            "decline" -> "Declined"
+            else -> "Cancelled"
+        }
+        synchronized(holder.lock) {
+            holder.timeline.resolveElicitation(elicitationId, label)
+            if (holder.pendingPermissions.isEmpty() && holder.pendingElicitations.isEmpty() &&
+                holder.task.status == AgentStatus.NEEDS_INPUT
+            ) {
+                holder.task = holder.task.copy(status = AgentStatus.RUNNING, updatedMs = System.currentTimeMillis())
+            }
+        }
+        future.complete(reply)
+        scheduleSave(holder)
+        notifyEntries(holder)
+        notifyTaskUpdated(holder)
+        notifyTasksChanged()
+    }
 
     fun getChanges(taskId: String): List<AgentChange> {
         val holder = tasks[taskId] ?: return emptyList()
@@ -163,6 +363,8 @@ class TaskManager(private val project: Project) : Disposable {
         providerId: String,
         payload: AgentPromptPayload,
         choices: List<AgentConfigChoice> = emptyList(),
+        isolation: String = "local",
+        baseBranch: String? = null,
     ): AgentTask {
         val spec = ProviderRegistry.findSpec(providerId)
             ?: throw IllegalArgumentException("Unknown agent provider: $providerId")
@@ -173,7 +375,13 @@ class TaskManager(private val project: Project) : Disposable {
         val appliedConfig = applyChoices(cachedConfig, choices)
         val selectedModel = appliedConfig.firstOrNull { it.category == "model" }?.current
             ?: choices.firstOrNull { it.id == "model" }?.value
-        val cwd = project.basePath ?: System.getProperty("user.home")
+        val projectRoot = project.basePath?.let { Path.of(it) } ?: Path.of(System.getProperty("user.home"))
+        val wtCreated = if (isolation == "worktree") {
+            WorktreeManager.createWorktree(projectRoot, id, baseBranch)
+        } else {
+            null
+        }
+        val cwd = wtCreated?.path?.toString() ?: projectRoot.toString()
 
         val task = AgentTask(
             id = id,
@@ -182,6 +390,9 @@ class TaskManager(private val project: Project) : Disposable {
             model = selectedModel,
             status = AgentStatus.STARTING,
             cwd = cwd,
+            isolation = if (wtCreated != null) "worktree" else "local",
+            branch = wtCreated?.branch,
+            baseBranch = wtCreated?.baseBranch,
             config = appliedConfig,
             createdMs = now,
             updatedMs = now,
@@ -423,6 +634,14 @@ class TaskManager(private val project: Project) : Disposable {
         cancelIdleTimer(holder)
         cancelAllPermissions(holder)
         releaseLive(holder)
+        if (holder.task.isolation == "worktree") {
+            val root = project.basePath?.let { Path.of(it) }
+            if (root != null) {
+                runCatching {
+                    WorktreeManager.removeWorktree(root, Path.of(holder.task.cwd), holder.task.branch)
+                }
+            }
+        }
         store.delete(taskId)
         listeners.forEach { it.onTaskDeleted(taskId) }
         notifyTasksChanged()
@@ -536,11 +755,20 @@ class TaskManager(private val project: Project) : Disposable {
         val cwd = Path.of(holder.task.cwd)
         val listener = object : AcpEventListener {
             override fun onSessionUpdate(sessionId: String, update: JsonObject) {
-                handleSessionUpdate(holder, update)
+                val rootId = holder.live?.remoteSessionId
+                if (rootId != null && sessionId != rootId) {
+                    handleSubagentUpdate(holder, sessionId, update)
+                } else {
+                    handleSessionUpdate(holder, update)
+                }
             }
 
             override fun onPermissionRequest(sessionId: String, params: JsonObject): JsonObject {
                 return handlePermissionRequest(holder, params)
+            }
+
+            override fun onElicitationRequest(sessionId: String, params: JsonObject): JsonObject {
+                return handleElicitationRequest(holder, params)
             }
 
             override fun onClosed(stderrTail: String) {
@@ -759,6 +987,112 @@ class TaskManager(private val project: Project) : Disposable {
         }
     }
 
+    private fun handleSubagentUpdate(holder: TaskHolder, subagentId: String, update: JsonObject) {
+        val subTimeline = holder.subagents.getOrPut(subagentId) { TimelineReducer() }
+        val changed: Boolean
+        val subEntries: List<AgentEntry>
+        synchronized(holder.lock) {
+            changed = subTimeline.apply(update)
+            subEntries = subTimeline.snapshot()
+            val toolsCount = subEntries.count { it.type == "tool" }
+            val activity = subEntries.lastOrNull { it.type == "tool" }?.title
+            val reply = subEntries.lastOrNull { it.type == "agent" }?.text
+            holder.timeline.updateSubagentStats(subagentId, toolsCount, activity, reply)
+        }
+        if (changed) {
+            scheduleFlush(holder)
+            scheduleSave(holder)
+            listeners.forEach { it.onSubagentEntriesUpdated(holder.task.id, subagentId, subEntries) }
+        }
+    }
+
+    private fun handleElicitationRequest(holder: TaskHolder, params: JsonObject): JsonObject {
+        val id = nextPermissionId.getAndIncrement()
+        val message = params.str("message") ?: params.str("title") ?: "Input required"
+        val mode = params.str("mode") ?: "form"
+        val urlElicitation = if (mode == "url") {
+            val url = params.str("url")
+            val eid = params.str("elicitationId") ?: id.toString()
+            if (!url.isNullOrBlank()) AgentUrlElicitation(eid, url) else null
+        } else null
+        val fields = if (urlElicitation == null) parseElicitationFields(params.obj("requestedSchema")) else null
+
+        val future = CompletableFuture<JsonObject>()
+        holder.pendingElicitations[id] = future
+        synchronized(holder.lock) {
+            holder.timeline.pushElicitation(id, message, fields, urlElicitation)
+            holder.task = holder.task.copy(
+                status = AgentStatus.NEEDS_INPUT,
+                unread = true,
+                updatedMs = System.currentTimeMillis(),
+            )
+        }
+        flushNow(holder)
+        notifyTaskUpdated(holder)
+        notifyTasksChanged()
+        scheduleSave(holder)
+        return try {
+            future.get()
+        } catch (_: Exception) {
+            JsonObject().apply { addProperty("action", "cancel") }
+        } finally {
+            holder.pendingElicitations.remove(id)
+        }
+    }
+
+    private fun parseElicitationFields(schema: JsonObject?): List<AgentFormField> {
+        val props = schema?.obj("properties") ?: return emptyList()
+        val requiredSet = schema.arr("required")?.mapNotNull {
+            it.takeIf(JsonElement::isJsonPrimitive)?.asString
+        }?.toSet().orEmpty()
+        return props.entrySet().mapNotNull { (name, el) ->
+            val p = el.takeIf(JsonElement::isJsonObject)?.asJsonObject ?: return@mapNotNull null
+            val type = p.str("type") ?: "string"
+            val title = p.str("title") ?: name
+            val desc = p.str("description") ?: ""
+            val enumOpts = p.arr("enum")?.mapNotNull { e ->
+                e.takeIf(JsonElement::isJsonPrimitive)?.asString?.let { AgentFormOption(it, it) }
+            }.orEmpty()
+            val oneOfOpts = p.arr("oneOf")?.mapNotNull { e ->
+                val o = e.takeIf(JsonElement::isJsonObject)?.asJsonObject ?: return@mapNotNull null
+                val v = o.str("const") ?: return@mapNotNull null
+                AgentFormOption(v, o.str("title") ?: v, o.str("description") ?: "")
+            }.orEmpty()
+            val itemsEnum = p.obj("items")?.arr("enum")?.mapNotNull { e ->
+                e.takeIf(JsonElement::isJsonPrimitive)?.asString?.let { AgentFormOption(it, it) }
+            }.orEmpty()
+            val options = when {
+                oneOfOpts.isNotEmpty() -> oneOfOpts
+                enumOpts.isNotEmpty() -> enumOpts
+                else -> itemsEnum
+            }
+            val kind = when {
+                type == "boolean" -> "boolean"
+                type == "integer" -> "integer"
+                type == "number" -> "number"
+                type == "array" -> "choices"
+                options.isNotEmpty() -> "choice"
+                else -> "text"
+            }
+            val defaultValues = p.get("default")?.let { def ->
+                when {
+                    def.isJsonArray -> def.asJsonArray.mapNotNull { it.takeIf(JsonElement::isJsonPrimitive)?.asString }
+                    def.isJsonPrimitive -> listOf(def.asString)
+                    else -> emptyList()
+                }
+            }.orEmpty()
+            AgentFormField(
+                name = name,
+                title = title,
+                description = desc,
+                required = name in requiredSet,
+                kind = kind,
+                options = options,
+                defaultValues = defaultValues,
+            )
+        }
+    }
+
     private fun cancelAllPermissions(holder: TaskHolder) {
         val cancelled = JsonObject().apply {
             add("outcome", JsonObject().apply { addProperty("outcome", "cancelled") })
@@ -766,6 +1100,12 @@ class TaskManager(private val project: Project) : Disposable {
         holder.pendingPermissions.entries.toList().forEach { (id, pending) ->
             if (holder.pendingPermissions.remove(id, pending)) {
                 pending.future.complete(cancelled)
+            }
+        }
+        val elicitCancel = JsonObject().apply { addProperty("action", "cancel") }
+        holder.pendingElicitations.entries.toList().forEach { (id, future) ->
+            if (holder.pendingElicitations.remove(id, future)) {
+                future.complete(elicitCancel)
             }
         }
         synchronized(holder.lock) {
@@ -812,13 +1152,15 @@ class TaskManager(private val project: Project) : Disposable {
     private fun persistNow(holder: TaskHolder) {
         val task: AgentTask
         val entries: List<AgentEntry>
+        val subagents: Map<String, List<AgentEntry>>
         synchronized(holder.lock) {
             holder.saveFuture?.cancel(false)
             holder.saveFuture = null
             task = holder.task
             entries = holder.timeline.snapshot()
+            subagents = holder.subagents.mapValues { (_, r) -> r.snapshot() }
         }
-        store.save(task, entries)
+        store.save(task, entries, subagents)
     }
 
     private fun scheduleIdleRelease(holder: TaskHolder) {

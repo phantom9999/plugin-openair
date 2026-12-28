@@ -118,6 +118,35 @@ data class AgentPermissionOption(
     val kind: String,
 )
 
+data class AgentFormOption(
+    val value: String,
+    val label: String,
+    val description: String = "",
+)
+
+data class AgentFormField(
+    val name: String,
+    val title: String,
+    val description: String = "",
+    val required: Boolean = false,
+    val kind: String,
+    val options: List<AgentFormOption> = emptyList(),
+    val defaultValues: List<String> = emptyList(),
+)
+
+data class AgentUrlElicitation(
+    val elicitationId: String,
+    val url: String,
+)
+
+data class ExternalSessionInfo(
+    val providerId: String,
+    val sessionId: String,
+    val title: String,
+    val cwd: String,
+    val updatedMs: Long? = null,
+)
+
 /**
  * Flat JSON-friendly representation of a conversation timeline entry.
  * `type` is one of: "user", "agent", "thought", "tool", "plan", "permission", "notice", "error".
@@ -149,6 +178,17 @@ data class AgentEntry(
     val permissionId: Int? = null,
     val options: List<AgentPermissionOption>? = null,
     val chosen: String? = null,
+    // subagent
+    val subagentId: String? = null,
+    val subagentStatus: String? = null,
+    val prompt: String? = null,
+    val reply: String? = null,
+    val toolsCount: Int? = null,
+    val activity: String? = null,
+    // elicitation
+    val elicitationId: Int? = null,
+    val formFields: List<AgentFormField>? = null,
+    val urlElicitation: AgentUrlElicitation? = null,
     // notice / error
     val severity: String? = null,
     val message: String? = null,
@@ -231,6 +271,37 @@ data class AgentEntry(
             message = message,
             warning = warning,
         )
+
+        fun subagent(
+            subagentId: String,
+            title: String? = null,
+            description: String? = null,
+            subagentStatus: String = "running",
+            startedMs: Long = System.currentTimeMillis(),
+        ) = AgentEntry(
+            type = "subagent",
+            subagentId = subagentId,
+            title = title,
+            description = description,
+            subagentStatus = subagentStatus,
+            toolsCount = 0,
+            startedMs = startedMs,
+        )
+
+        fun elicitation(
+            elicitationId: Int,
+            title: String,
+            fields: List<AgentFormField>? = null,
+            urlElicitation: AgentUrlElicitation? = null,
+            chosen: String? = null,
+        ) = AgentEntry(
+            type = "elicitation",
+            elicitationId = elicitationId,
+            title = title,
+            formFields = fields,
+            urlElicitation = urlElicitation,
+            chosen = chosen,
+        )
     }
 }
 
@@ -241,6 +312,10 @@ data class AgentTask(
     val model: String? = null,
     val status: AgentStatus = AgentStatus.STARTING,
     val cwd: String,
+    val isolation: String = "local",
+    val branch: String? = null,
+    val baseBranch: String? = null,
+    val applied: Boolean = false,
     val remoteSessionId: String? = null,
     val config: List<AgentConfigOption> = emptyList(),
     val commands: List<AgentCommand> = emptyList(),
@@ -257,6 +332,7 @@ data class AgentTask(
 data class SavedTask(
     val task: AgentTask,
     val entries: List<AgentEntry>,
+    val subagents: Map<String, List<AgentEntry>>? = null,
 )
 
 data class ProviderSnapshot(

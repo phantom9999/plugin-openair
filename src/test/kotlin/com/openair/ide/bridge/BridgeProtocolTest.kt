@@ -39,6 +39,21 @@ class BridgeProtocolTest {
         val rollback = BridgeProtocol.decodeWebMessage("""{"type":"rollbackFile","id":"r-1","taskId":"t-1","path":"src/main.cpp"}""")
         assertEquals(WebToHostMessage.RollbackFile("r-1", "t-1", "src/main.cpp"), rollback)
 
+        val elicit = BridgeProtocol.decodeWebMessage(
+            """{"type":"answerElicitation","taskId":"t-1","elicitationId":9,"action":"accept","values":{"name":"Release"}}""",
+        ) as WebToHostMessage.AnswerElicitation
+        assertEquals("accept", elicit.action)
+        assertEquals("Release", elicit.values["name"])
+
+        val fork = BridgeProtocol.decodeWebMessage("""{"type":"forkTask","id":"f-1","taskId":"t-1","entryIndex":2}""")
+        assertEquals(WebToHostMessage.ForkTask("f-1", "t-1", 2), fork)
+
+        val rbEntry = BridgeProtocol.decodeWebMessage("""{"type":"rollbackToEntry","id":"rb-1","taskId":"t-1","entryIndex":0}""")
+        assertEquals(WebToHostMessage.RollbackToEntry("rb-1", "t-1", 0), rbEntry)
+
+        val applyWt = BridgeProtocol.decodeWebMessage("""{"type":"applyWorktree","id":"w-1","taskId":"t-1"}""")
+        assertEquals(WebToHostMessage.ApplyWorktree("w-1", "t-1"), applyWt)
+
         assertEquals("src/main.cpp" to 10, BridgeProtocol.parseFileTarget("@src/main.cpp#L10-25", null))
         assertEquals("src/main.cpp" to 42, BridgeProtocol.parseFileTarget("src/main.cpp:42", null))
     }

@@ -3,8 +3,11 @@ package com.openair.acp
 import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.PathManager
 import com.openair.session.AgentConfigOption
 import com.openair.session.AgentPromptPayload
+import com.openair.settings.OpenAirSettings
 import java.io.Closeable
 import java.nio.file.Files
 import java.nio.file.Path
@@ -14,6 +17,9 @@ import java.util.concurrent.TimeUnit
 interface AcpEventListener {
     fun onSessionUpdate(sessionId: String, update: JsonObject)
     fun onPermissionRequest(sessionId: String, params: JsonObject): JsonObject
+    fun onElicitationRequest(sessionId: String, params: JsonObject): JsonObject = JsonObject().apply {
+        addProperty("action", "cancel")
+    }
     fun onClosed(stderrTail: String) {}
 }
 
@@ -30,9 +36,19 @@ class AcpClient private constructor(
     fun isClosed(): Boolean = transport.isClosed()
 
     fun newSession(cwd: Path, ephemeral: Boolean = false): CompletableFuture<JsonObject> {
+        val mcpServers = if (ephemeral) {
+            JsonArray()
+        } else {
+            val raw = OpenAirSettings.instanceOrNull()?.state?.mcpServersJson.orEmpty()
+            OpenAirSettings.parseMcpServers(
+                rawJson = raw,
+                allowStdio = negotiated.supportsMcpStdio,
+                allowHttp = negotiated.supportsMcpHttp,
+            )
+        }
         val params = JsonObject().apply {
             addProperty("cwd", cwd.toAbsolutePath().normalize().toString())
-            add("mcpServers", JsonArray())
+            add("mcpServers", mcpServers)
             if (ephemeral) {
                 add("_meta", JsonObject().apply {
                     add("openidea", JsonObject().apply {
@@ -45,12 +61,33 @@ class AcpClient private constructor(
     }
 
     fun loadOrResumeSession(sessionId: String, cwd: Path): CompletableFuture<JsonObject> {
+        val raw = OpenAirSettings.instanceOrNull()?.state?.mcpServersJson.orEmpty()
+        val mcpServers = OpenAirSettings.parseMcpServers(
+            rawJson = raw,
+            allowStdio = negotiated.supportsMcpStdio,
+            allowHttp = negotiated.supportsMcpHttp,
+        )
         val params = JsonObject().apply {
             addProperty("sessionId", sessionId)
             addProperty("cwd", cwd.toAbsolutePath().normalize().toString())
-            add("mcpServers", JsonArray())
+            add("mcpServers", mcpServers)
         }
         return dialect.request("session/load", params)
+    }
+
+    fun forkSession(sessionId: String, cwd: Path): CompletableFuture<JsonObject> {
+        val params = JsonObject().apply {
+            addProperty("sessionId", sessionId)
+            addProperty("cwd", cwd.toAbsolutePath().normalize().toString())
+        }
+        return dialect.request("session/fork", params)
+    }
+
+    fun listSessions(cwd: Path): CompletableFuture<JsonObject> {
+        val params = JsonObject().apply {
+            addProperty("cwd", cwd.toAbsolutePath().normalize().toString())
+        }
+        return dialect.request("session/list", params)
     }
 
     fun prompt(sessionId: String, text: String): CompletableFuture<JsonObject> =
@@ -178,7 +215,7 @@ class AcpClient private constructor(
     companion object {
         const val CLIENT_NAME = "openair-clion"
         const val CLIENT_VERSION = "0.1.0"
-        private const val INIT_TIMEOUT_SECONDS = 30L
+        private const val INIT_TIMEOUT_SECONDS = 90L
         private const val MAX_EMBED_BYTES = 32L * 1024L
 
         fun connect(
@@ -187,7 +224,18 @@ class AcpClient private constructor(
             listener: AcpEventListener,
         ): AcpClient {
             val commandLine = ProviderRegistry.resolveCommandLine(spec)
-            val env = ShellEnvResolver.mergedEnv(spec.env)
+            val env = ShellEnvResolver.mergedEnv(spec.env).toMutableMap()
+            val exeName = Path.of(commandLine.first()).fileName?.toString()?.lowercase()
+            if ((exeName == "npx" || exeName == "npx.cmd") &&
+                env.keys.none { it.equals("npm_config_cache", ignoreCase = true) } &&
+                ApplicationManager.getApplication() != null
+            ) {
+                runCatching {
+                    val cacheDir = Path.of(PathManager.getSystemPath(), "openair", "npm-cache")
+                    Files.createDirectories(cacheDir)
+                    env["npm_config_cache"] = cacheDir.toString()
+                }
+            }
             val rpcHandler = object : RpcHandler {
                 override fun onNotification(method: String, params: JsonObject) {
                     if (method != "session/update") return
@@ -197,14 +245,15 @@ class AcpClient private constructor(
                 }
 
                 override fun onRequest(method: String, params: JsonObject): JsonElement {
-                    if (method == "session/request_permission") {
-                        val sessionId = params.str("sessionId") ?: ""
-                        return listener.onPermissionRequest(sessionId, params)
+                    val sessionId = params.str("sessionId") ?: ""
+                    return when (method) {
+                        "session/request_permission" -> listener.onPermissionRequest(sessionId, params)
+                        "elicitation/create" -> listener.onElicitationRequest(sessionId, params)
+                        else -> throw JsonRpcException(
+                            JsonRpcException.METHOD_NOT_FOUND,
+                            "Unsupported client request: $method",
+                        )
                     }
-                    throw JsonRpcException(
-                        JsonRpcException.METHOD_NOT_FOUND,
-                        "Unsupported client request: $method",
-                    )
                 }
 
                 override fun onClosed(stderrTail: String) {

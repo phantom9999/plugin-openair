@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { requestHost, sendToHost } from "../bridge/client";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { onHostMessage, requestHost, sendToHost } from "../bridge/client";
 import type {
   AgentChange,
   AgentEntry,
@@ -11,10 +11,13 @@ import type {
 import { ChangesDrawer } from "../components/ChangesDrawer";
 import { ComposerInput, extractReferencedFiles } from "../components/ComposerInput";
 import { ConfigPickers } from "../components/ConfigPickers";
+import { ContextMeter } from "../components/ContextMeter";
+import { ElicitationCard } from "../components/ElicitationCard";
 import { FindBar } from "../components/FindBar";
 import { Markdown } from "../components/Markdown";
 import { PermissionCard } from "../components/PermissionCard";
 import { PlanCard } from "../components/PlanCard";
+import { SubagentCard } from "../components/SubagentCard";
 import { ThinkingFold } from "../components/ThinkingFold";
 import { ToolCard } from "../components/ToolCard";
 
@@ -37,12 +40,6 @@ function statusLabel(status: AgentTask["status"]): string {
   }
 }
 
-function formatTokens(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
-  return String(n);
-}
-
 function entrySearchText(entry: AgentEntry): string {
   return [
     entry.text,
@@ -56,6 +53,152 @@ function entrySearchText(entry: AgentEntry): string {
     .join(" ")
     .toLowerCase();
 }
+
+const EntryRow = memo(function EntryRow({
+  taskId,
+  entry,
+  idx,
+  isLast,
+  busy,
+  readOnly,
+  matchClass,
+  onOpenSubagent,
+  onFork,
+  onRollback,
+}: {
+  taskId: string;
+  entry: AgentEntry;
+  idx: number;
+  isLast: boolean;
+  busy: boolean;
+  readOnly: boolean;
+  matchClass?: string;
+  onOpenSubagent: (id: string, title: string) => void;
+  onFork: (idx: number) => void;
+  onRollback: (idx: number) => void;
+}) {
+  const [copied, setCopied] = useState(false);
+
+  const copyMarkdown = () => {
+    void navigator.clipboard?.writeText(entry.text ?? "").then(() => {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1200);
+    });
+  };
+
+  let content = null;
+  switch (entry.type) {
+    case "user":
+      content = (
+        <div className="oa-msg-user-wrap">
+          <div className="oa-msg-user">
+            {entry.images && entry.images.length > 0 && (
+              <div className="oa-image-strip">
+                {entry.images.map((img, i) => (
+                  <img
+                    key={i}
+                    className="oa-msg-image"
+                    src={`data:${img.mimeType};base64,${img.data}`}
+                    alt={img.name ?? "image"}
+                  />
+                ))}
+              </div>
+            )}
+            {entry.text && <div>{entry.text}</div>}
+            {entry.attachments && entry.attachments.length > 0 && (
+              <div className="oa-user-files">
+                {entry.attachments.map((f) => (
+                  <button
+                    key={f}
+                    type="button"
+                    className="oa-file-link"
+                    onClick={() => sendToHost({ type: "openFile", path: f, line: 1 })}
+                  >
+                    @{f}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+          {!readOnly && (
+            <div className="oa-msg-actions oa-msg-actions-right">
+              <button
+                type="button"
+                className="oa-action-link"
+                onClick={() => onRollback(idx)}
+              >
+                编辑并回滚
+              </button>
+            </div>
+          )}
+        </div>
+      );
+      break;
+    case "thought":
+      content = <ThinkingFold text={entry.text ?? ""} streaming={busy && isLast} />;
+      break;
+    case "agent":
+      content = (
+        <div className="oa-agent-card">
+          <Markdown text={entry.text ?? ""} />
+          {!busy && (
+            <div className="oa-msg-actions">
+              <button type="button" className="oa-action-link" onClick={copyMarkdown}>
+                {copied ? "已复制" : "复制 Markdown"}
+              </button>
+              {!readOnly && (
+                <button type="button" className="oa-action-link" onClick={() => onFork(idx)}>
+                  从此处创建分支
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      );
+      break;
+    case "tool":
+      content = <ToolCard entry={entry} />;
+      break;
+    case "plan":
+      content = <PlanCard entry={entry} />;
+      break;
+    case "permission":
+      content = <PermissionCard taskId={taskId} entry={entry} />;
+      break;
+    case "subagent":
+      content = <SubagentCard entry={entry} onOpen={onOpenSubagent} />;
+      break;
+    case "elicitation":
+      content = <ElicitationCard taskId={taskId} entry={entry} />;
+      break;
+    case "notice":
+      content = (
+        <div className="oa-notice">
+          <strong>{entry.title}</strong>
+          {entry.description ? ` · ${entry.description}` : ""}
+        </div>
+      );
+      break;
+    case "error":
+      content = (
+        <div className={`oa-banner ${entry.warning ? "oa-banner-warn" : "oa-banner-err"}`}>
+          {entry.message}
+        </div>
+      );
+      break;
+  }
+
+  if (!content) return null;
+  return (
+    <div
+      data-entry-idx={idx}
+      className={`oa-entry-row ${matchClass ?? ""}`}
+      style={entry.type === "user" ? { display: "flex", justifyContent: "flex-end" } : undefined}
+    >
+      {content}
+    </div>
+  );
+});
 
 export function SessionView({
   init,
@@ -79,6 +222,9 @@ export function SessionView({
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState("");
   const [findIdx, setFindIdx] = useState(0);
+  const [activeSubagent, setActiveSubagent] = useState<{ id: string; title: string } | null>(null);
+  const [subagentEntries, setSubagentEntries] = useState<AgentEntry[]>([]);
+  const [applyStatus, setApplyStatus] = useState<string | null>(null);
   const streamRef = useRef<HTMLDivElement>(null);
 
   const busy = task
@@ -91,15 +237,88 @@ export function SessionView({
     return providers.find((p) => p.id === id)?.name ?? id;
   }, [providers, task?.provider]);
 
+  useEffect(() => {
+    if (!activeSubagent || !task) return;
+    return onHostMessage((msg) => {
+      if (
+        msg.type === "subagentEntriesUpdated" &&
+        msg.payload.taskId === task.id &&
+        msg.payload.subagentId === activeSubagent.id
+      ) {
+        setSubagentEntries(msg.payload.entries);
+      }
+    });
+  }, [activeSubagent, task]);
+
+  const handleOpenSubagent = useCallback(
+    (subId: string, title: string) => {
+      if (!task) return;
+      setActiveSubagent({ id: subId, title });
+      setSubagentEntries([]);
+      void requestHost<AgentEntry[]>((id) => ({
+        type: "getSubagentEntries",
+        id,
+        taskId: task.id,
+        subagentId: subId,
+      }))
+        .then((list) => setSubagentEntries(list))
+        .catch(() => {});
+    },
+    [task],
+  );
+
+  const handleFork = useCallback(
+    (idx: number) => {
+      if (!task) return;
+      void requestHost((id) => ({ type: "forkTask", id, taskId: task.id, entryIndex: idx })).catch(
+        (err) => console.error("forkTask failed:", err),
+      );
+    },
+    [task],
+  );
+
+  const handleRollback = useCallback(
+    (idx: number) => {
+      if (!task) return;
+      void requestHost<{ text?: string | null }>((id) => ({
+        type: "rollbackToEntry",
+        id,
+        taskId: task.id,
+        entryIndex: idx,
+      }))
+        .then((res) => {
+          if (res?.text) setDraft(res.text);
+        })
+        .catch((err) => console.error("rollbackToEntry failed:", err));
+    },
+    [task],
+  );
+
+  const handleApplyWorktree = () => {
+    if (!task) return;
+    void requestHost<{ applied: number }>((id) => ({
+      type: "applyWorktree",
+      id,
+      taskId: task.id,
+    }))
+      .then((res) => {
+        setApplyStatus(`已应用 ${res.applied} 个文件`);
+        window.setTimeout(() => setApplyStatus(null), 2500);
+      })
+      .catch((err) => setApplyStatus(`应用失败：${err.message}`));
+  };
+
+  const visibleEntries = activeSubagent ? subagentEntries : entries;
+
   const matchedIndices = useMemo(() => {
     const q = findQuery.trim().toLowerCase();
     if (!q) return [];
     const out: number[] = [];
-    entries.forEach((e, idx) => {
+    visibleEntries.forEach((e, idx) => {
       if (entrySearchText(e).includes(q)) out.push(idx);
     });
     return out;
-  }, [entries, findQuery]);
+  }, [visibleEntries, findQuery]);
 
   const activeMatchEntry = matchedIndices.length > 0
     ? matchedIndices[findIdx % matchedIndices.length]
@@ -128,7 +347,7 @@ export function SessionView({
     if (el) {
       el.scrollTop = el.scrollHeight;
     }
-  }, [entries, stickToBottom]);
+  }, [visibleEntries, stickToBottom]);
 
   const handleScroll = () => {
     const el = streamRef.current;
@@ -168,11 +387,7 @@ export function SessionView({
     return <div className="oa-loading">会话不存在或已被删除。</div>;
   }
 
-  const lastEntryIdx = entries.length - 1;
-  const usagePct =
-    task.usage && task.usage.size > 0
-      ? Math.min(100, Math.round((task.usage.used / task.usage.size) * 100))
-      : null;
+  const lastEntryIdx = visibleEntries.length - 1;
   const canAttachImages = task.capabilities?.images !== false;
 
   return (
@@ -183,11 +398,26 @@ export function SessionView({
           <span className="oa-header-title" title={task.cwd}>
             {task.title}
           </span>
+          {task.isolation === "worktree" && (
+            <button
+              type="button"
+              className="oa-badge"
+              title={`Worktree: ${task.cwd}（点击复制路径）`}
+              onClick={() => void navigator.clipboard?.writeText(task.cwd)}
+            >
+              WT · {task.branch ?? "worktree"}
+            </button>
+          )}
           <span className={`oa-badge oa-status-pill-${task.status}`}>
             {statusLabel(task.status)}
           </span>
         </div>
         <div className="oa-header-right">
+          {task.isolation === "worktree" && !busy && (
+            <button type="button" className="oa-btn" onClick={handleApplyWorktree}>
+              {applyStatus ?? (task.applied ? "重新应用改动" : "应用到主工作区")}
+            </button>
+          )}
           <button
             type="button"
             className={`oa-btn ${showChanges ? "oa-btn-primary" : ""}`}
@@ -205,6 +435,19 @@ export function SessionView({
           </button>
         </div>
       </header>
+
+      {activeSubagent && (
+        <div className="oa-subagent-bar">
+          <button
+            type="button"
+            className="oa-btn oa-btn-ghost"
+            onClick={() => setActiveSubagent(null)}
+          >
+            ← 返回主会话
+          </button>
+          <span className="oa-header-title">Subagent · {activeSubagent.title}</span>
+        </div>
+      )}
 
       {findOpen && (
         <FindBar
@@ -234,112 +477,51 @@ export function SessionView({
 
       <div className="oa-session-body">
         <main className="oa-stream" ref={streamRef} onScroll={handleScroll}>
-          <div className="oa-stream-inner">
-            {entries.map((entry, idx) => {
-              const isActiveMatch = idx === activeMatchEntry;
-              const isMatched = matchedIndices.includes(idx);
-              const cls = isActiveMatch
-                ? "oa-entry-match-active"
-                : isMatched
-                  ? "oa-entry-match"
-                  : "";
-              let content = null;
-              switch (entry.type) {
-                case "user":
-                  content = (
-                    <div className="oa-msg-user">
-                      {entry.images && entry.images.length > 0 && (
-                        <div className="oa-image-strip">
-                          {entry.images.map((img, i) => (
-                            <img
-                              key={i}
-                              className="oa-msg-image"
-                              src={`data:${img.mimeType};base64,${img.data}`}
-                              alt={img.name ?? "image"}
-                            />
-                          ))}
-                        </div>
-                      )}
-                      {entry.text && <div>{entry.text}</div>}
-                      {entry.attachments && entry.attachments.length > 0 && (
-                        <div className="oa-user-files">
-                          {entry.attachments.map((f) => (
-                            <button
-                              key={f}
-                              type="button"
-                              className="oa-file-link"
-                              onClick={() => sendToHost({ type: "openFile", path: f, line: 1 })}
-                            >
-                              @{f}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  );
-                  break;
-                case "thought":
-                  content = (
-                    <ThinkingFold
-                      text={entry.text ?? ""}
-                      streaming={busy && idx === lastEntryIdx}
-                    />
-                  );
-                  break;
-                case "agent":
-                  content = (
-                    <div className="oa-agent-card">
-                      <Markdown text={entry.text ?? ""} />
-                    </div>
-                  );
-                  break;
-                case "tool":
-                  content = <ToolCard entry={entry} />;
-                  break;
-                case "plan":
-                  content = <PlanCard entry={entry} />;
-                  break;
-                case "permission":
-                  content = <PermissionCard taskId={task.id} entry={entry} />;
-                  break;
-                case "notice":
-                  content = (
-                    <div className="oa-notice">
-                      <strong>{entry.title}</strong>
-                      {entry.description ? ` · ${entry.description}` : ""}
-                    </div>
-                  );
-                  break;
-                case "error":
-                  content = (
-                    <div
-                      className={`oa-banner ${entry.warning ? "oa-banner-warn" : "oa-banner-err"}`}
-                    >
-                      {entry.message}
-                    </div>
-                  );
-                  break;
-              }
-              return content ? (
-                <div
-                  key={entry.id ?? entry.permissionId ?? idx}
-                  data-entry-idx={idx}
-                  className={cls || undefined}
-                  style={entry.type === "user" ? { display: "flex", justifyContent: "flex-end" } : undefined}
-                >
-                  {content}
-                </div>
-              ) : null;
+          <div className={`oa-stream-inner ${findOpen ? "oa-finding" : ""}`}>
+            {visibleEntries.map((entry, idx) => {
+              const matchClass =
+                idx === activeMatchEntry
+                  ? "oa-entry-match-active"
+                  : matchedIndices.includes(idx)
+                    ? "oa-entry-match"
+                    : undefined;
+              return (
+                <EntryRow
+                  key={entry.id ?? entry.permissionId ?? entry.elicitationId ?? entry.subagentId ?? idx}
+                  taskId={task.id}
+                  entry={entry}
+                  idx={idx}
+                  isLast={idx === lastEntryIdx}
+                  busy={busy}
+                  readOnly={Boolean(activeSubagent)}
+                  matchClass={matchClass}
+                  onOpenSubagent={handleOpenSubagent}
+                  onFork={handleFork}
+                  onRollback={handleRollback}
+                />
+              );
             })}
 
-            {busy && (
+            {!activeSubagent && task.status === "failed" && (
+              <div className="oa-working-row">
+                <button
+                  type="button"
+                  className="oa-btn"
+                  onClick={() => sendToHost({ type: "retryLastTurn", taskId: task.id })}
+                >
+                  重试上一条消息
+                </button>
+              </div>
+            )}
+
+            {busy && !activeSubagent && (
               <div className="oa-working-row">
                 <span className="oa-spinner" />
                 <span>
                   {task.status === "starting"
                     ? "正在启动 Agent 会话…"
                     : task.status === "needsInput"
-                      ? "等待你批准权限请求…"
+                      ? "等待你处理输入或权限请求…"
                       : "正在思考与执行…"}
                 </span>
               </div>
@@ -363,96 +545,97 @@ export function SessionView({
         </button>
       )}
 
-      <footer className="oa-composer-wrap">
-        {task.queue.length > 0 && (
-          <div className="oa-queue-list">
-            {task.queue.map((q) => (
-              <div key={q.id} className="oa-queue-item">
-                <span className="oa-queue-text" title={q.text}>
-                  排队中：{q.text}
-                </span>
-                <div className="oa-queue-actions">
-                  <button
-                    type="button"
-                    className="oa-btn oa-btn-ghost"
-                    onClick={() =>
-                      sendToHost({ type: "sendQueuedNow", taskId: task.id, queueId: q.id })
-                    }
-                  >
-                    立即发送
-                  </button>
-                  <button
-                    type="button"
-                    className="oa-btn oa-btn-ghost"
-                    onClick={() =>
-                      sendToHost({ type: "removeQueued", taskId: task.id, queueId: q.id })
-                    }
-                  >
-                    移除
-                  </button>
+      {!activeSubagent ? (
+        <footer className="oa-composer-wrap">
+          {task.queue.length > 0 && (
+            <div className="oa-queue-list">
+              {task.queue.map((q) => (
+                <div key={q.id} className="oa-queue-item">
+                  <span className="oa-queue-text" title={q.text}>
+                    排队中：{q.text}
+                  </span>
+                  <div className="oa-queue-actions">
+                    <button
+                      type="button"
+                      className="oa-btn oa-btn-ghost"
+                      onClick={() =>
+                        sendToHost({ type: "sendQueuedNow", taskId: task.id, queueId: q.id })
+                      }
+                    >
+                      立即发送
+                    </button>
+                    <button
+                      type="button"
+                      className="oa-btn oa-btn-ghost"
+                      onClick={() =>
+                        sendToHost({ type: "removeQueued", taskId: task.id, queueId: q.id })
+                      }
+                    >
+                      移除
+                    </button>
+                  </div>
                 </div>
-              </div>
-            ))}
-          </div>
-        )}
+              ))}
+            </div>
+          )}
 
-        <ComposerInput
-          value={draft}
-          onChange={setDraft}
-          images={images}
-          onImagesChange={setImages}
-          commands={task.commands}
-          rows={2}
-          disabled={task.status === "archived"}
-          canAttachImages={canAttachImages}
-          placeholder={
-            busy
-              ? "Agent 正在工作，输入后将加入队列（@ 引用文件，/ 命令）…"
-              : "继续提问或给出指令（@ 引用文件，/ 命令，Cmd+F 查找）…"
-          }
-          onSubmit={handleSend}
-          toolbarLeft={
-            <>
-              <ConfigPickers
-                options={task.config}
-                disabled={task.status === "archived"}
-                onChange={(optionId, value) =>
-                  sendToHost({ type: "setTaskConfig", taskId: task.id, optionId, value })
-                }
-              />
-              {task.usage && usagePct !== null && (
-                <span
-                  className="oa-hint"
-                  title={`上下文窗口：${task.usage.used} / ${task.usage.size} tokens`}
-                >
-                  {formatTokens(task.usage.used)} / {formatTokens(task.usage.size)} ({usagePct}%)
-                </span>
-              )}
-            </>
-          }
-          toolbarRight={
-            <>
-              {busy && (
+          <ComposerInput
+            value={draft}
+            onChange={setDraft}
+            images={images}
+            onImagesChange={setImages}
+            commands={task.commands}
+            rows={2}
+            disabled={task.status === "archived"}
+            canAttachImages={canAttachImages}
+            placeholder={
+              busy
+                ? "Agent 正在工作，输入后将加入队列（@ 引用文件，/ 命令）…"
+                : "继续提问或给出指令（@ 引用文件，/ 命令，Cmd+F 查找）…"
+            }
+            onSubmit={handleSend}
+            toolbarLeft={
+              <>
+                <ConfigPickers
+                  options={task.config}
+                  disabled={task.status === "archived"}
+                  onChange={(optionId, value) =>
+                    sendToHost({ type: "setTaskConfig", taskId: task.id, optionId, value })
+                  }
+                />
+                <ContextMeter usage={task.usage} />
+              </>
+            }
+            toolbarRight={
+              <>
+                {busy && (
+                  <button
+                    type="button"
+                    className="oa-btn"
+                    onClick={() => sendToHost({ type: "stopTurn", taskId: task.id })}
+                  >
+                    停止
+                  </button>
+                )}
                 <button
                   type="button"
-                  className="oa-btn"
-                  onClick={() => sendToHost({ type: "stopTurn", taskId: task.id })}
+                  className="oa-btn oa-btn-primary"
+                  disabled={(!draft.trim() && images.length === 0) || task.status === "archived"}
+                  onClick={handleSend}
                 >
-                  停止
+                  {busy ? "排队发送" : "发送"}
                 </button>
-              )}
-              <button
-                type="button"
-                className="oa-btn oa-btn-primary"
-                disabled={(!draft.trim() && images.length === 0) || task.status === "archived"}
-                onClick={handleSend}
-              >
-                {busy ? "排队发送" : "发送"}
-              </button>
-            </>
-          }
-        />
-      </footer>
+              </>
+            }
+          />
+        </footer>
+      ) : (
+        <footer className="oa-composer-wrap">
+          <div className="oa-hint" style={{ textAlign: "center" }}>
+            Subagent 子会话为只读视图，指令由主会话 Agent 下发。
+          </div>
+        </footer>
+      )}
     </div>
   );
 }

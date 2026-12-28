@@ -137,6 +137,11 @@ object ShellEnvResolver {
                 add("$home/.npm-global/bin")
                 add("$home/.nvm/current/bin")
                 add("$home/.volta/bin")
+                add("$home/Library/pnpm")
+                add("$home/.local/share/pnpm")
+                add("$home/.bun/bin")
+                add("$home/.cargo/bin")
+                add("$home/.yarn/bin")
             }
         }
         val current = map["PATH"].orEmpty()

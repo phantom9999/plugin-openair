@@ -87,4 +87,34 @@ class TimelineReducerTest {
         assertTrue(out.endsWith("TAIL_END"))
         assertTrue(out.startsWith("…(truncated)\n"))
     }
+
+    @Test
+    fun `handles subagent upsert elicitation and rollback truncate`() {
+        val r = TimelineReducer()
+        r.pushUser("first prompt")
+        r.upsertSubagent(
+            "sub-1",
+            JsonParser.parseString(
+                """{"title":"Explore","description":"Scan src/","state":{"state":"running"}}""",
+            ).asJsonObject,
+        )
+        r.updateSubagentStats("sub-1", toolsCount = 3, activity = "Read CMakeLists.txt", reply = "Done")
+        r.upsertSubagent(
+            "sub-1",
+            JsonParser.parseString("""{"state":{"state":"idle","stopReason":"end_turn"}}""").asJsonObject,
+        )
+        val sub = r.snapshot()[1]
+        assertEquals("subagent", sub.type)
+        assertEquals("done", sub.subagentStatus)
+        assertEquals(3, sub.toolsCount)
+        assertEquals("Read CMakeLists.txt", sub.activity)
+
+        r.pushElicitation(9, "Pick target", emptyList(), null)
+        assertTrue(r.resolveElicitation(9, "Submitted"))
+        assertEquals("Submitted", r.snapshot()[2].chosen)
+
+        val removedText = r.truncateBefore(0)
+        assertEquals("first prompt", removedText)
+        assertEquals(0, r.snapshot().size)
+    }
 }

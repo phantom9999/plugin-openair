@@ -1,5 +1,9 @@
 package com.openair.settings
 
+import com.google.gson.JsonArray
+import com.google.gson.JsonElement
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.components.PersistentStateComponent
 import com.intellij.openapi.components.Service
@@ -20,6 +24,7 @@ class OpenAirSettings : PersistentStateComponent<OpenAirSettings.State> {
         var providers: MutableMap<String, ProviderOverrideState> = linkedMapOf(),
         var defaultApprovalMode: String = APPROVAL_ASK,
         var idleReleaseMinutes: Int = 5,
+        var mcpServersJson: String = "",
     )
 
     private var state: State = State()
@@ -134,6 +139,83 @@ class OpenAirSettings : PersistentStateComponent<OpenAirSettings.State> {
                 out[key] = value
             }
             return out
+        }
+
+        /**
+         * Parses MCP server config JSON into ACP `mcpServers` array format.
+         * Accepts either `{ "mcpServers": { ... } }` or `{ "<name>": { ... } }`.
+         */
+        fun parseMcpServers(
+            rawJson: String,
+            allowStdio: Boolean = true,
+            allowHttp: Boolean = true,
+        ): JsonArray {
+            val out = JsonArray()
+            val trimmed = rawJson.trim()
+            if (trimmed.isEmpty()) return out
+            val root = runCatching { JsonParser.parseString(trimmed).asJsonObject }.getOrNull() ?: return out
+            val serversObj = root.get("mcpServers")?.takeIf(JsonElement::isJsonObject)?.asJsonObject ?: root
+            for ((name, el) in serversObj.entrySet()) {
+                val cfg = el.takeIf(JsonElement::isJsonObject)?.asJsonObject ?: continue
+                val url = cfg.get("url")?.takeIf(JsonElement::isJsonPrimitive)?.asString?.trim()
+                val cmd = cfg.get("command")?.takeIf(JsonElement::isJsonPrimitive)?.asString?.trim()
+                if (!url.isNullOrEmpty() && allowHttp) {
+                    val serverType = cfg.get("type")?.takeIf(JsonElement::isJsonPrimitive)?.asString ?: "http"
+                    out.add(JsonObject().apply {
+                        addProperty("name", name)
+                        addProperty("type", if (serverType == "sse") "sse" else "http")
+                        addProperty("url", url)
+                        add("headers", keyValueArray(cfg.get("headers")?.takeIf(JsonElement::isJsonObject)?.asJsonObject))
+                    })
+                } else if (!cmd.isNullOrEmpty() && allowStdio) {
+                    val args = JsonArray()
+                    cfg.get("args")?.takeIf(JsonElement::isJsonArray)?.asJsonArray?.forEach { a ->
+                        if (a.isJsonPrimitive) args.add(a.asString)
+                    }
+                    out.add(JsonObject().apply {
+                        addProperty("name", name)
+                        addProperty("command", cmd)
+                        add("args", args)
+                        add("env", keyValueArray(cfg.get("env")?.takeIf(JsonElement::isJsonObject)?.asJsonObject))
+                    })
+                }
+            }
+            return out
+        }
+
+        fun validateMcpServersJson(rawJson: String): String? {
+            val trimmed = rawJson.trim()
+            if (trimmed.isEmpty()) return null
+            return try {
+                val el = JsonParser.parseString(trimmed)
+                if (!el.isJsonObject) return "Root JSON value must be an object."
+                val root = el.asJsonObject
+                val serversObj = root.get("mcpServers")?.takeIf(JsonElement::isJsonObject)?.asJsonObject ?: root
+                for ((name, item) in serversObj.entrySet()) {
+                    if (!item.isJsonObject) return "Server '$name' must be a JSON object."
+                    val obj = item.asJsonObject
+                    val hasCmd = obj.get("command")?.takeIf(JsonElement::isJsonPrimitive)?.asString?.isNotBlank() == true
+                    val hasUrl = obj.get("url")?.takeIf(JsonElement::isJsonPrimitive)?.asString?.isNotBlank() == true
+                    if (!hasCmd && !hasUrl) return "Server '$name' must define either 'command' or 'url'."
+                }
+                null
+            } catch (e: Exception) {
+                e.message ?: "Invalid JSON"
+            }
+        }
+
+        private fun keyValueArray(obj: JsonObject?): JsonArray {
+            val arr = JsonArray()
+            if (obj == null) return arr
+            for ((k, v) in obj.entrySet()) {
+                if (v.isJsonPrimitive) {
+                    arr.add(JsonObject().apply {
+                        addProperty("name", k)
+                        addProperty("value", v.asString)
+                    })
+                }
+            }
+            return arr
         }
     }
 }
