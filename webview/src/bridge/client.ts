@@ -1,7 +1,9 @@
 import type {
+  AgentEntry,
+  AgentTask,
   HostToWebMessage,
   InitPayload,
-  StreamChunkPayload,
+  ProviderSnapshot,
   ThemeTokens,
   WebToHostMessage,
 } from "./types";
@@ -61,20 +63,132 @@ function postRaw(msg: WebToHostMessage): void {
     window.__openAirSend(raw);
     return;
   }
-  // Standalone browser preview fallback (`pnpm dev`).
   handleMockMessage(msg);
 }
+
+const MOCK_PROVIDERS: ProviderSnapshot[] = [
+  {
+    id: "claude-acp",
+    name: "Claude Code",
+    command: "npx -y @agentclientprotocol/claude-agent-acp@0.97.0",
+    installed: true,
+    loginHint: "Run `claude auth login` in a terminal.",
+    agentVersion: "0.97.0",
+    protocol: "ACP v2",
+    discovering: false,
+    commands: [{ name: "plan", description: "Plan before editing" }],
+    config: [
+      {
+        id: "model",
+        name: "Model",
+        category: "model",
+        current: "claude-sonnet-4-6",
+        via: "option",
+        values: [
+          { value: "claude-sonnet-4-6", name: "Sonnet 4.6" },
+          { value: "claude-opus-4-6", name: "Opus 4.6" },
+        ],
+      },
+      {
+        id: "mode",
+        name: "Mode",
+        category: "mode",
+        current: "default",
+        via: "option",
+        values: [
+          { value: "default", name: "Ask for approval" },
+          { value: "acceptEdits", name: "Accept edits" },
+          { value: "plan", name: "Plan" },
+        ],
+      },
+    ],
+  },
+  {
+    id: "codex-acp",
+    name: "Codex",
+    command: "npx -y @agentclientprotocol/codex-acp@2.3.0",
+    installed: true,
+    loginHint: "Run `codex login` in a terminal.",
+    agentVersion: "2.3.0",
+    protocol: "ACP v1",
+    discovering: false,
+    commands: [],
+    config: [],
+  },
+  {
+    id: "antigravity-acp",
+    name: "AGY",
+    command: "agy acp",
+    installed: true,
+    loginHint: "Run `agy login` in a terminal.",
+    agentVersion: "1.5.32",
+    protocol: "ACP v1",
+    discovering: false,
+    commands: [],
+    config: [],
+  },
+];
 
 function handleMockMessage(msg: WebToHostMessage): void {
   if (msg.type === "ready") {
     const dark = window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
+    const mockTask: AgentTask = {
+      id: "mock-1",
+      title: "Preview: Refactor CMake targets",
+      provider: "claude-acp",
+      model: "claude-sonnet-4-6",
+      status: "ready",
+      cwd: "/path/to/demo-cpp",
+      config: MOCK_PROVIDERS[0].config,
+      commands: MOCK_PROVIDERS[0].commands,
+      usage: { used: 18400, size: 200000 },
+      queue: [],
+      capabilities: { images: true, fork: false, loadSession: true },
+      pinned: false,
+      unread: false,
+      createdMs: Date.now() - 60_000,
+      updatedMs: Date.now(),
+    };
+    const mockEntries: AgentEntry[] = [
+      { type: "user", text: "请检查 src/main.cpp 并补充错误处理", sentMs: Date.now() - 40_000 },
+      { type: "thought", text: "先读取 CMakeLists.txt 和 src/main.cpp 确认构建方式。", startedMs: Date.now() - 38_000 },
+      {
+        type: "tool",
+        id: "t1",
+        title: "Edit src/main.cpp",
+        kind: "edit",
+        status: "completed",
+        locations: ["src/main.cpp"],
+        diffs: [
+          {
+            path: "src/main.cpp",
+            added: 2,
+            removed: 1,
+            patch: " int main() {\n-  return run();\n+  if (!init()) return 1;\n+  return run();\n }",
+          },
+        ],
+      },
+      {
+        type: "plan",
+        items: [
+          { content: "读取 CMakeLists.txt", status: "completed" },
+          { content: "在 main.cpp 增加 init() 返回值检查", status: "completed" },
+        ],
+      },
+      {
+        type: "agent",
+        text: "已修改 `src/main.cpp:2`，在调用 `run()` 前增加了初始化返回值检查：\n\n```cpp\nif (!init()) return 1;\nreturn run();\n```",
+      },
+    ];
     const mockInit: InitPayload = {
       tabKind: window.location.hash === "#new" ? "newTask" : "session",
-      taskId: "mock-session-1",
-      provider: "claude-acp",
-      title: "Preview Session",
-      projectName: "demo-cpp-project",
-      projectPath: "/path/to/demo-cpp-project",
+      taskId: mockTask.id,
+      title: mockTask.title,
+      projectName: "demo-cpp",
+      projectPath: "/path/to/demo-cpp",
+      providers: MOCK_PROVIDERS,
+      task: window.location.hash === "#new" ? null : mockTask,
+      entries: window.location.hash === "#new" ? null : mockEntries,
       theme: dark
         ? {
             isDark: true,
@@ -108,35 +222,8 @@ function handleMockMessage(msg: WebToHostMessage): void {
           },
     };
     window.setTimeout(() => handleHostMessage({ type: "init", payload: mockInit }), 20);
-  } else if (msg.type === "ping") {
-    window.setTimeout(() => {
-      handleHostMessage({
-        type: "response",
-        id: msg.id,
-        ok: true,
-        result: {
-          ideVersion: "Browser Preview",
-          jbrVersion: "N/A",
-          serverTime: new Date().toISOString(),
-        },
-      });
-    }, 30);
-  } else if (msg.type === "simulateStream") {
-    const chunks: StreamChunkPayload[] = [
-      { kind: "thinking", text: "正在分析当前 CMake 工程结构与通信链路..." },
-      { kind: "tool", toolTitle: "Read CMakeLists.txt", toolKind: "read", toolStatus: "running" },
-      { kind: "tool", toolTitle: "Read CMakeLists.txt", toolKind: "read", toolStatus: "completed" },
-      { kind: "text", text: "已收到消息：「" + msg.prompt + "」。\n" },
-      { kind: "text", text: "当前为浏览器预览模式（未接入 JCEF Host）。" },
-      { kind: "done" },
-    ];
-    chunks.forEach((chunk, i) => {
-      window.setTimeout(
-        () => handleHostMessage({ type: "streamChunk", payload: chunk }),
-        120 * (i + 1),
-      );
-    });
-    handleHostMessage({ type: "response", id: msg.id, ok: true, result: { started: true } });
+  } else if (msg.type === "createTask" || msg.type === "sendMessage") {
+    handleHostMessage({ type: "response", id: msg.id, ok: true, result: { ok: true } });
   }
 }
 
@@ -160,7 +247,6 @@ export function installBridge(): void {
   if (window.__openAirSend) {
     window.__openAirHostReady();
   } else {
-    // Allow JCEF onLoadEnd a brief chance to inject `__openAirSend` before falling back in browser dev.
     window.setTimeout(() => {
       if (!readySent && !window.__openAirSend) {
         readySent = true;
@@ -194,6 +280,6 @@ export function requestHost<T = unknown>(
         pending.delete(id);
         reject(new Error(`Host request ${id} timed out`));
       }
-    }, 10_000);
+    }, 15_000);
   });
 }

@@ -1,0 +1,334 @@
+package com.openair.session
+
+import com.google.gson.JsonArray
+import com.google.gson.JsonElement
+import com.google.gson.JsonObject
+import com.openair.acp.arr
+import com.openair.acp.obj
+import com.openair.acp.str
+
+/**
+ * Folds ACP `session/update` notifications into a structured timeline of `AgentEntry`.
+ * Mirrors OpenIDEA `crates/ide-agent/src/timeline.rs`.
+ */
+class TimelineReducer(initialEntries: List<AgentEntry> = emptyList()) {
+    private val entries = initialEntries.toMutableList()
+    private val toolsById = HashMap<String, Int>()
+    private var planIndex: Int? = null
+    private var sealed = false
+
+    init {
+        entries.forEachIndexed { idx, entry ->
+            when (entry.type) {
+                "tool" -> entry.id?.let { toolsById[it] = idx }
+                "plan" -> planIndex = idx
+            }
+        }
+    }
+
+    fun snapshot(): List<AgentEntry> = entries.toList()
+
+    fun seal() {
+        sealed = true
+    }
+
+    fun pushUser(text: String) {
+        sealed = false
+        entries.add(AgentEntry.user(text))
+    }
+
+    fun markLastUserDone(doneMs: Long = System.currentTimeMillis()) {
+        val idx = entries.indexOfLast { it.type == "user" }
+        if (idx >= 0) {
+            entries[idx] = entries[idx].copy(doneMs = doneMs)
+        }
+    }
+
+    fun pushPermission(
+        permissionId: Int,
+        title: String,
+        command: String?,
+        options: List<AgentPermissionOption>,
+    ) {
+        sealed = true
+        entries.add(AgentEntry.permission(permissionId, title, command, options))
+    }
+
+    fun resolvePermission(permissionId: Int, chosenLabel: String): Boolean {
+        val idx = entries.indexOfLast { it.type == "permission" && it.permissionId == permissionId }
+        if (idx < 0) return false
+        entries[idx] = entries[idx].copy(chosen = chosenLabel)
+        return true
+    }
+
+    fun cancelPendingPermissions(): Boolean {
+        var changed = false
+        for (i in entries.indices) {
+            val e = entries[i]
+            if (e.type == "permission" && e.chosen == null) {
+                entries[i] = e.copy(chosen = "Cancelled")
+                changed = true
+            }
+        }
+        return changed
+    }
+
+    fun pushError(message: String, warning: Boolean = false) {
+        sealed = true
+        entries.add(AgentEntry.error(message, warning))
+    }
+
+    fun apply(update: JsonObject): Boolean {
+        val kind = update.str("sessionUpdate") ?: return false
+        return when (kind) {
+            "agent_message_chunk", "agent_thought_chunk" -> {
+                val text = contentText(update.get("content")) ?: return false
+                appendText(isThought = kind == "agent_thought_chunk", text = text)
+                true
+            }
+
+            "tool_call" -> {
+                val id = update.str("toolCallId") ?: return false
+                val base = AgentEntry.tool(
+                    id = id,
+                    title = update.str("title") ?: "",
+                    kind = update.str("kind") ?: "other",
+                    status = parseToolStatus(update.str("status")) ?: AgentToolStatus.PENDING,
+                    locations = parseLocations(update.arr("locations")),
+                )
+                val merged = mergeTool(base, update)
+                val existing = toolsById[id]
+                if (existing != null) {
+                    entries[existing] = merged
+                } else {
+                    toolsById[id] = entries.size
+                    entries.add(merged)
+                }
+                true
+            }
+
+            "tool_call_update" -> {
+                val id = update.str("toolCallId") ?: return false
+                val idx = toolsById[id] ?: return false
+                entries[idx] = mergeTool(entries[idx], update)
+                true
+            }
+
+            "plan" -> {
+                val items = update.arr("entries")?.mapNotNull { el ->
+                    val o = el.takeIf(JsonElement::isJsonObject)?.asJsonObject ?: return@mapNotNull null
+                    AgentPlanItem(
+                        content = o.str("content") ?: "",
+                        status = o.str("status") ?: "pending",
+                    )
+                }.orEmpty()
+                val explanation = update.str("explanation")?.trim()?.takeIf { it.isNotEmpty() }
+                val entry = AgentEntry.plan(items, explanation)
+                val existing = planIndex
+                if (existing != null) {
+                    entries[existing] = entry
+                } else {
+                    planIndex = entries.size
+                    entries.add(entry)
+                }
+                true
+            }
+
+            "notice" -> {
+                entries.add(
+                    AgentEntry.notice(
+                        title = update.str("title") ?: "",
+                        description = update.str("description") ?: "",
+                        severity = update.str("severity")?.takeIf { it.isNotBlank() } ?: "info",
+                    ),
+                )
+                true
+            }
+
+            else -> false
+        }
+    }
+
+    private fun appendText(isThought: Boolean, text: String) {
+        val targetType = if (isThought) "thought" else "agent"
+        val wasSealed = sealed
+        sealed = false
+        val last = entries.lastOrNull()
+        if (!wasSealed && last != null && last.type == targetType) {
+            entries[entries.lastIndex] = last.copy(text = (last.text ?: "") + text)
+        } else {
+            entries.add(if (isThought) AgentEntry.thought(text) else AgentEntry.agent(text))
+        }
+    }
+
+    private fun mergeTool(base: AgentEntry, update: JsonObject): AgentEntry {
+        var title = update.str("title") ?: base.title ?: ""
+        var kind = update.str("kind") ?: base.kind ?: "other"
+        var locations = update.arr("locations")?.let(::parseLocations) ?: base.locations.orEmpty()
+        var status = parseToolStatus(update.str("status")) ?: base.status ?: AgentToolStatus.PENDING
+        var endedMs = base.endedMs
+        var command = base.command
+        var description = base.description
+        var output = base.output
+        val diffs = base.diffs.orEmpty().toMutableList()
+
+        val raw = update.obj("rawInput")
+        if (kind == "other" && raw != null) {
+            val filePath = raw.str("file_path")?.trim()?.takeIf { it.isNotEmpty() }
+            val cmd = (raw.str("command") ?: raw.str("cmd"))?.trim()?.takeIf { it.isNotEmpty() }
+            val pattern = raw.str("pattern")?.trim()?.takeIf { it.isNotEmpty() }
+            val writes = listOf("content", "new_string", "old_string", "edits").any { raw.has(it) }
+            when {
+                filePath != null -> {
+                    kind = if (writes) "edit" else "read"
+                    if (filePath !in locations) locations = locations + filePath
+                    if (isBareToolName(title)) title = filePath.substringAfterLast('/').substringAfterLast('\\')
+                }
+                cmd != null -> kind = "execute"
+                pattern != null -> {
+                    kind = "search"
+                    if (isBareToolName(title)) title = pattern
+                }
+            }
+        }
+
+        if ((status == AgentToolStatus.COMPLETED || status == AgentToolStatus.FAILED) && endedMs == null) {
+            endedMs = System.currentTimeMillis()
+        }
+
+        raw?.str("description")?.trim()?.takeIf { kind == "execute" && it.isNotEmpty() }?.let {
+            description = it
+        }
+        val rawCmd = raw?.get("command") ?: raw?.get("cmd")
+        if (rawCmd != null) {
+            extractCommand(rawCmd)?.let { command = it }
+        }
+
+        update.arr("content")?.let { contentArr ->
+            val texts = mutableListOf<String>()
+            val newDiffs = mutableListOf<AgentToolDiff>()
+            for (el in contentArr) {
+                val item = el.takeIf(JsonElement::isJsonObject)?.asJsonObject ?: continue
+                when (item.str("type")) {
+                    "content" -> contentText(item.get("content"))?.let(texts::add)
+                    "text" -> item.str("text")?.let(texts::add)
+                    "diff" -> parseDiff(item)?.let(newDiffs::add)
+                }
+            }
+            if (texts.isNotEmpty()) {
+                output = truncateTail(texts.joinToString("\n"), MAX_OUTPUT)
+            }
+            if (newDiffs.isNotEmpty()) {
+                diffs.clear()
+                diffs.addAll(newDiffs)
+            }
+        }
+
+        return base.copy(
+            title = title,
+            kind = kind,
+            status = status,
+            locations = locations,
+            output = output,
+            diffs = diffs,
+            endedMs = endedMs,
+            command = command,
+            description = description,
+        )
+    }
+
+    companion object {
+        const val MAX_OUTPUT = 64 * 1024
+
+        private fun parseToolStatus(raw: String?): AgentToolStatus? = when (raw) {
+            "pending" -> AgentToolStatus.PENDING
+            "in_progress", "running" -> AgentToolStatus.RUNNING
+            "completed" -> AgentToolStatus.COMPLETED
+            "failed", "error" -> AgentToolStatus.FAILED
+            else -> null
+        }
+
+        private fun parseLocations(arr: JsonArray?): List<String> = arr?.mapNotNull { el ->
+            el.takeIf(JsonElement::isJsonObject)?.asJsonObject?.str("path")?.takeIf { it.isNotBlank() }
+        }.orEmpty()
+
+        private fun contentText(content: JsonElement?): String? {
+            if (content == null || content.isJsonNull) return null
+            if (content.isJsonPrimitive && content.asJsonPrimitive.isString) return content.asString
+            val obj = content.takeIf(JsonElement::isJsonObject)?.asJsonObject ?: return null
+            if (obj.str("type") == "text") return obj.str("text")
+            return obj.str("text")
+        }
+
+        private fun extractCommand(el: JsonElement): String? = when {
+            el.isJsonPrimitive && el.asJsonPrimitive.isString -> el.asString.trim().takeIf { it.isNotEmpty() }
+            el.isJsonArray -> el.asJsonArray.mapNotNull {
+                it.takeIf(JsonElement::isJsonPrimitive)?.asString
+            }.joinToString(" ").trim().takeIf { it.isNotEmpty() }
+            else -> null
+        }
+
+        private fun parseDiff(item: JsonObject): AgentToolDiff? {
+            val path = item.str("path") ?: return null
+            val oldText = item.str("oldText")
+            val newText = item.str("newText") ?: ""
+            val oldLines = oldText?.lines().orEmpty()
+            val newLines = if (newText.isEmpty()) emptyList() else newText.lines()
+            var added = 0
+            var removed = 0
+            val patch = buildString {
+                if (oldText != null) {
+                    val maxLen = maxOf(oldLines.size, newLines.size)
+                    var prefix = 0
+                    while (prefix < oldLines.size && prefix < newLines.size && oldLines[prefix] == newLines[prefix]) {
+                        prefix++
+                    }
+                    var suffix = 0
+                    while (suffix < oldLines.size - prefix &&
+                        suffix < newLines.size - prefix &&
+                        oldLines[oldLines.size - 1 - suffix] == newLines[newLines.size - 1 - suffix]
+                    ) {
+                        suffix++
+                    }
+                    val oldStart = prefix
+                    val oldEnd = oldLines.size - suffix
+                    val newEnd = newLines.size - suffix
+                    val ctxStart = maxOf(0, prefix - 2)
+                    val ctxEnd = minOf(maxLen, suffix)
+                    for (i in ctxStart until oldStart) {
+                        append(" ").append(oldLines[i]).append("\n")
+                    }
+                    for (i in oldStart until oldEnd) {
+                        removed++
+                        append("-").append(oldLines[i]).append("\n")
+                    }
+                    for (i in oldStart until newEnd) {
+                        added++
+                        append("+").append(newLines[i]).append("\n")
+                    }
+                    val tailStart = newLines.size - suffix
+                    for (i in tailStart until minOf(newLines.size, tailStart + minOf(2, ctxEnd))) {
+                        append(" ").append(newLines[i]).append("\n")
+                    }
+                } else {
+                    for (line in newLines) {
+                        added++
+                        append("+").append(line).append("\n")
+                    }
+                }
+            }.trimEnd('\n')
+            return AgentToolDiff(
+                path = path,
+                added = added,
+                removed = removed,
+                patch = patch.takeIf { it.isNotBlank() },
+            )
+        }
+
+        private fun isBareToolName(title: String): Boolean =
+            title.isBlank() || title.none { it == ' ' || it == '/' || it == '\\' || it == ':' }
+
+        internal fun truncateTail(text: String, maxChars: Int): String =
+            if (text.length <= maxChars) text else "…(truncated)\n" + text.substring(text.length - maxChars)
+    }
+}

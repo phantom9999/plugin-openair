@@ -8,16 +8,27 @@ import kotlin.test.assertTrue
 
 class BridgeProtocolTest {
     @Test
-    fun `decodes ready ping and openSession messages`() {
+    fun `decodes ready createTask sendMessage and openFile messages`() {
         assertEquals(WebToHostMessage.Ready, BridgeProtocol.decodeWebMessage("""{"type":"ready"}"""))
 
-        val ping = BridgeProtocol.decodeWebMessage("""{"type":"ping","id":"req-1"}""")
-        assertEquals(WebToHostMessage.Ping("req-1"), ping)
+        val create = BridgeProtocol.decodeWebMessage(
+            """{"type":"createTask","id":"req-1","providerId":"antigravity-acp","text":"Hello","config":[{"id":"model","value":"pro"}]}""",
+        ) as WebToHostMessage.CreateTask
+        assertEquals("req-1", create.id)
+        assertEquals("antigravity-acp", create.providerId)
+        assertEquals("Hello", create.text)
+        assertEquals("model", create.config.single().id)
+        assertEquals("pro", create.config.single().value)
 
-        val open = BridgeProtocol.decodeWebMessage(
-            """{"type":"openSession","taskId":"t-1","title":"Fix build","provider":"codex-acp"}""",
+        val send = BridgeProtocol.decodeWebMessage(
+            """{"type":"sendMessage","id":"req-2","taskId":"t-1","text":"Continue"}""",
         )
-        assertEquals(WebToHostMessage.OpenSession("t-1", "Fix build", "codex-acp"), open)
+        assertEquals(WebToHostMessage.SendMessage("req-2", "t-1", "Continue"), send)
+
+        val openFile = BridgeProtocol.decodeWebMessage(
+            """{"type":"openFile","path":"src/main.cpp","line":42}""",
+        )
+        assertEquals(WebToHostMessage.OpenFile("src/main.cpp", 42), openFile)
     }
 
     @Test

@@ -1,0 +1,244 @@
+package com.openair.session
+
+import com.google.gson.annotations.SerializedName
+
+enum class AgentStatus {
+    @SerializedName("starting") STARTING,
+    @SerializedName("running") RUNNING,
+    @SerializedName("needsInput") NEEDS_INPUT,
+    @SerializedName("ready") READY,
+    @SerializedName("failed") FAILED,
+    @SerializedName("limited") LIMITED,
+    @SerializedName("archived") ARCHIVED;
+
+    fun isBusy(): Boolean = this == STARTING || this == RUNNING || this == NEEDS_INPUT
+}
+
+enum class AgentConfigVia {
+    @SerializedName("option") OPTION,
+    @SerializedName("mode") MODE,
+    @SerializedName("model") MODEL,
+}
+
+data class AgentConfigValue(
+    val value: String,
+    val name: String,
+    val description: String? = null,
+)
+
+data class AgentConfigOption(
+    val id: String,
+    val name: String,
+    val description: String? = null,
+    val category: String? = null,
+    val current: String? = null,
+    val defaultValue: String? = null,
+    val values: List<AgentConfigValue> = emptyList(),
+    val via: AgentConfigVia = AgentConfigVia.OPTION,
+    val isBoolean: Boolean = false,
+)
+
+data class AgentConfigChoice(
+    val id: String,
+    val value: String,
+)
+
+data class AgentCommand(
+    val name: String,
+    val description: String = "",
+    val hint: String? = null,
+    val source: String = "command",
+)
+
+data class AgentCost(
+    val amount: Double,
+    val currency: String = "USD",
+)
+
+data class AgentUsage(
+    val used: Long,
+    val size: Long,
+    val cost: AgentCost? = null,
+)
+
+data class AgentCapabilities(
+    val images: Boolean = false,
+    val fork: Boolean = false,
+    val loadSession: Boolean = false,
+)
+
+data class AgentQueued(
+    val id: String,
+    val text: String,
+)
+
+enum class AgentToolStatus {
+    @SerializedName("pending") PENDING,
+    @SerializedName("running") RUNNING,
+    @SerializedName("completed") COMPLETED,
+    @SerializedName("failed") FAILED,
+}
+
+data class AgentToolDiff(
+    val path: String,
+    val added: Int,
+    val removed: Int,
+    val patch: String? = null,
+)
+
+data class AgentPlanItem(
+    val content: String,
+    val status: String,
+)
+
+data class AgentPermissionOption(
+    val id: String,
+    val name: String,
+    val kind: String,
+)
+
+/**
+ * Flat JSON-friendly representation of a conversation timeline entry.
+ * `type` is one of: "user", "agent", "thought", "tool", "plan", "permission", "notice", "error".
+ */
+data class AgentEntry(
+    val type: String,
+    val text: String? = null,
+    val sentMs: Long? = null,
+    val doneMs: Long? = null,
+    // thought
+    val startedMs: Long? = null,
+    // tool
+    val id: String? = null,
+    val title: String? = null,
+    val kind: String? = null,
+    val status: AgentToolStatus? = null,
+    val locations: List<String>? = null,
+    val output: String? = null,
+    val diffs: List<AgentToolDiff>? = null,
+    val endedMs: Long? = null,
+    val command: String? = null,
+    val description: String? = null,
+    // plan
+    val items: List<AgentPlanItem>? = null,
+    val explanation: String? = null,
+    // permission
+    val permissionId: Int? = null,
+    val options: List<AgentPermissionOption>? = null,
+    val chosen: String? = null,
+    // notice / error
+    val severity: String? = null,
+    val message: String? = null,
+    val warning: Boolean? = null,
+) {
+    companion object {
+        fun user(text: String, sentMs: Long = System.currentTimeMillis()) = AgentEntry(
+            type = "user",
+            text = text,
+            sentMs = sentMs,
+        )
+
+        fun agent(text: String, sentMs: Long = System.currentTimeMillis()) = AgentEntry(
+            type = "agent",
+            text = text,
+            sentMs = sentMs,
+        )
+
+        fun thought(text: String, startedMs: Long = System.currentTimeMillis()) = AgentEntry(
+            type = "thought",
+            text = text,
+            startedMs = startedMs,
+        )
+
+        fun tool(
+            id: String,
+            title: String,
+            kind: String,
+            status: AgentToolStatus,
+            locations: List<String> = emptyList(),
+            startedMs: Long? = System.currentTimeMillis(),
+        ) = AgentEntry(
+            type = "tool",
+            id = id,
+            title = title,
+            kind = kind,
+            status = status,
+            locations = locations,
+            diffs = emptyList(),
+            startedMs = startedMs,
+        )
+
+        fun plan(items: List<AgentPlanItem>, explanation: String? = null) = AgentEntry(
+            type = "plan",
+            items = items,
+            explanation = explanation,
+        )
+
+        fun permission(
+            permissionId: Int,
+            title: String,
+            command: String? = null,
+            options: List<AgentPermissionOption>,
+            chosen: String? = null,
+        ) = AgentEntry(
+            type = "permission",
+            permissionId = permissionId,
+            title = title,
+            command = command,
+            options = options,
+            chosen = chosen,
+        )
+
+        fun notice(title: String, description: String, severity: String = "info") = AgentEntry(
+            type = "notice",
+            title = title,
+            description = description,
+            severity = severity,
+        )
+
+        fun error(message: String, warning: Boolean = false) = AgentEntry(
+            type = "error",
+            message = message,
+            warning = warning,
+        )
+    }
+}
+
+data class AgentTask(
+    val id: String,
+    val title: String,
+    val provider: String,
+    val model: String? = null,
+    val status: AgentStatus = AgentStatus.STARTING,
+    val cwd: String,
+    val remoteSessionId: String? = null,
+    val config: List<AgentConfigOption> = emptyList(),
+    val commands: List<AgentCommand> = emptyList(),
+    val usage: AgentUsage? = null,
+    val queue: List<AgentQueued> = emptyList(),
+    val capabilities: AgentCapabilities = AgentCapabilities(),
+    val error: String? = null,
+    val pinned: Boolean = false,
+    val unread: Boolean = false,
+    val createdMs: Long = System.currentTimeMillis(),
+    val updatedMs: Long = System.currentTimeMillis(),
+)
+
+data class SavedTask(
+    val task: AgentTask,
+    val entries: List<AgentEntry>,
+)
+
+data class ProviderSnapshot(
+    val id: String,
+    val name: String,
+    val command: String,
+    val installed: Boolean,
+    val loginHint: String,
+    val agentVersion: String? = null,
+    val protocol: String? = null,
+    val config: List<AgentConfigOption> = emptyList(),
+    val commands: List<AgentCommand> = emptyList(),
+    val discovering: Boolean = false,
+    val error: String? = null,
+)

@@ -1,29 +1,41 @@
 import { useEffect, useState } from "react";
 import { onHostMessage } from "./bridge/client";
-import type { InitPayload } from "./bridge/types";
+import type { AgentEntry, AgentTask, InitPayload, ProviderSnapshot } from "./bridge/types";
 import { HomeView } from "./views/HomeView";
 import { SessionView } from "./views/SessionView";
 
 export function App() {
   const [init, setInit] = useState<InitPayload | null>(null);
+  const [providers, setProviders] = useState<ProviderSnapshot[]>([]);
+  const [task, setTask] = useState<AgentTask | null>(null);
+  const [entries, setEntries] = useState<AgentEntry[]>([]);
 
   useEffect(() => {
     return onHostMessage((msg) => {
       if (msg.type === "init") {
         setInit(msg.payload);
+        setProviders(msg.payload.providers ?? []);
+        setTask(msg.payload.task ?? null);
+        setEntries(msg.payload.entries ?? []);
       } else if (msg.type === "theme") {
         setInit((prev) => (prev ? { ...prev, theme: msg.payload } : prev));
+      } else if (msg.type === "providers") {
+        setProviders(msg.payload);
+      } else if (msg.type === "taskUpdated") {
+        setTask(msg.payload);
+      } else if (msg.type === "entriesUpdated") {
+        setEntries(msg.payload.entries);
       }
     });
   }, []);
 
   if (!init) {
-    return <div className="oa-loading">正在初始化 OpenAir...</div>;
+    return <div className="oa-loading">正在初始化 OpenAir…</div>;
   }
 
   return init.tabKind === "newTask" ? (
-    <HomeView init={init} />
+    <HomeView init={init} providers={providers} />
   ) : (
-    <SessionView init={init} />
+    <SessionView init={init} providers={providers} task={task} entries={entries} />
   );
 }

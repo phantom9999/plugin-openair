@@ -16,43 +16,181 @@ export interface ThemeTokens {
 
 export type TabKind = "newTask" | "session";
 
+export type AgentStatus =
+  | "starting"
+  | "running"
+  | "needsInput"
+  | "ready"
+  | "failed"
+  | "limited"
+  | "archived";
+
+export interface AgentConfigValue {
+  value: string;
+  name: string;
+  description?: string | null;
+}
+
+export interface AgentConfigOption {
+  id: string;
+  name: string;
+  description?: string | null;
+  category?: string | null;
+  current?: string | null;
+  defaultValue?: string | null;
+  values: AgentConfigValue[];
+  via: "option" | "mode" | "model";
+  isBoolean?: boolean;
+}
+
+export interface AgentConfigChoice {
+  id: string;
+  value: string;
+}
+
+export interface AgentCommand {
+  name: string;
+  description: string;
+  hint?: string | null;
+  source?: string;
+}
+
+export interface AgentCost {
+  amount: number;
+  currency: string;
+}
+
+export interface AgentUsage {
+  used: number;
+  size: number;
+  cost?: AgentCost | null;
+}
+
+export interface AgentCapabilities {
+  images: boolean;
+  fork: boolean;
+  loadSession: boolean;
+}
+
+export interface AgentQueued {
+  id: string;
+  text: string;
+}
+
+export type AgentToolStatus = "pending" | "running" | "completed" | "failed";
+
+export interface AgentToolDiff {
+  path: string;
+  added: number;
+  removed: number;
+  patch?: string | null;
+}
+
+export interface AgentPlanItem {
+  content: string;
+  status: string;
+}
+
+export interface AgentPermissionOption {
+  id: string;
+  name: string;
+  kind: string;
+}
+
+export interface AgentEntry {
+  type: "user" | "agent" | "thought" | "tool" | "plan" | "permission" | "notice" | "error";
+  text?: string | null;
+  sentMs?: number | null;
+  doneMs?: number | null;
+  startedMs?: number | null;
+  id?: string | null;
+  title?: string | null;
+  kind?: string | null;
+  status?: AgentToolStatus | null;
+  locations?: string[] | null;
+  output?: string | null;
+  diffs?: AgentToolDiff[] | null;
+  endedMs?: number | null;
+  command?: string | null;
+  description?: string | null;
+  items?: AgentPlanItem[] | null;
+  explanation?: string | null;
+  permissionId?: number | null;
+  options?: AgentPermissionOption[] | null;
+  chosen?: string | null;
+  severity?: string | null;
+  message?: string | null;
+  warning?: boolean | null;
+}
+
+export interface AgentTask {
+  id: string;
+  title: string;
+  provider: string;
+  model?: string | null;
+  status: AgentStatus;
+  cwd: string;
+  remoteSessionId?: string | null;
+  config: AgentConfigOption[];
+  commands: AgentCommand[];
+  usage?: AgentUsage | null;
+  queue: AgentQueued[];
+  capabilities: AgentCapabilities;
+  error?: string | null;
+  pinned: boolean;
+  unread: boolean;
+  createdMs: number;
+  updatedMs: number;
+}
+
+export interface ProviderSnapshot {
+  id: string;
+  name: string;
+  command: string;
+  installed: boolean;
+  loginHint: string;
+  agentVersion?: string | null;
+  protocol?: string | null;
+  config: AgentConfigOption[];
+  commands: AgentCommand[];
+  discovering: boolean;
+  error?: string | null;
+}
+
 export interface InitPayload {
   tabKind: TabKind;
-  taskId?: string;
-  provider?: string;
+  taskId?: string | null;
   title: string;
   projectName: string;
   projectPath: string;
   theme: ThemeTokens;
-}
-
-export interface StreamChunkPayload {
-  kind: "thinking" | "text" | "tool" | "done";
-  text?: string;
-  toolTitle?: string;
-  toolKind?: string;
-  toolStatus?: "running" | "completed";
-}
-
-export interface PingResult {
-  ideVersion: string;
-  jbrVersion: string;
-  serverTime: string;
+  providers: ProviderSnapshot[];
+  task?: AgentTask | null;
+  entries?: AgentEntry[] | null;
 }
 
 export type WebToHostMessage =
   | { type: "ready" }
-  | { type: "ping"; id: string }
-  | { type: "simulateStream"; id: string; prompt: string }
+  | { type: "refreshProviders" }
+  | { type: "discoverModels"; providerId: string; force: boolean }
+  | { type: "createTask"; id: string; providerId: string; text: string; config: AgentConfigChoice[] }
+  | { type: "sendMessage"; id: string; taskId: string; text: string }
+  | { type: "stopTurn"; taskId: string }
+  | { type: "answerPermission"; taskId: string; permissionId: number; optionId: string | null }
+  | { type: "setTaskConfig"; taskId: string; optionId: string; value: string }
+  | { type: "removeQueued"; taskId: string; queueId: string }
+  | { type: "sendQueuedNow"; taskId: string; queueId: string }
+  | { type: "openFile"; path: string; line?: number | null }
   | { type: "openNewTask" }
-  | { type: "openSession"; taskId: string; title: string; provider?: string }
-  | { type: "updateTitle"; title: string };
+  | { type: "openSession"; taskId: string };
 
 export type HostToWebMessage =
   | { type: "init"; payload: InitPayload }
   | { type: "theme"; payload: ThemeTokens }
-  | { type: "response"; id: string; ok: boolean; result?: unknown; error?: string }
-  | { type: "streamChunk"; payload: StreamChunkPayload };
+  | { type: "providers"; payload: ProviderSnapshot[] }
+  | { type: "taskUpdated"; payload: AgentTask }
+  | { type: "entriesUpdated"; payload: { taskId: string; entries: AgentEntry[] } }
+  | { type: "response"; id: string; ok: boolean; result?: unknown; error?: string };
 
 declare global {
   interface Window {

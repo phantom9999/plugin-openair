@@ -1,23 +1,26 @@
 package com.openair.ide.bridge
 
 import com.intellij.openapi.Disposable
-import com.intellij.openapi.application.ApplicationInfo
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.Logger
+import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.ui.jcef.JBCefBrowser
 import com.intellij.ui.jcef.JBCefBrowserBase
 import com.intellij.ui.jcef.JBCefJSQuery
-import com.intellij.util.concurrency.AppExecutorUtil
 import com.openair.ide.editor.OpenAirEditorService
 import com.openair.ide.editor.OpenAirVirtualFile
+import com.openair.session.AgentEntry
+import com.openair.session.AgentTask
+import com.openair.session.ProviderSnapshot
+import com.openair.session.TaskManager
+import com.openair.session.TaskManagerListener
 import org.cef.browser.CefBrowser
 import org.cef.browser.CefFrame
 import org.cef.handler.CefLoadHandlerAdapter
-import java.time.Instant
-import java.util.concurrent.ScheduledFuture
-import java.util.concurrent.TimeUnit
+import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
 class WebviewBridge(
@@ -26,11 +29,29 @@ class WebviewBridge(
     private val file: OpenAirVirtualFile,
 ) : Disposable {
     private val logger = Logger.getInstance(WebviewBridge::class.java)
+    private val taskManager = project.service<TaskManager>()
     private val jsQuery: JBCefJSQuery = JBCefJSQuery.create(browser as JBCefBrowserBase)
     private val webReady = AtomicBoolean(false)
     private val disposed = AtomicBoolean(false)
     private val pendingScripts = ArrayDeque<String>()
-    private val activeStreams = mutableListOf<ScheduledFuture<*>>()
+
+    private val taskListener = object : TaskManagerListener {
+        override fun onProvidersChanged(providers: List<ProviderSnapshot>) {
+            sendJson(BridgeProtocol.encodeProviders(providers))
+        }
+
+        override fun onTaskUpdated(task: AgentTask) {
+            if (!file.isNewTask && file.taskId == task.id) {
+                sendJson(BridgeProtocol.encodeTaskUpdated(task))
+            }
+        }
+
+        override fun onEntriesUpdated(taskId: String, entries: List<AgentEntry>) {
+            if (!file.isNewTask && file.taskId == taskId) {
+                sendJson(BridgeProtocol.encodeEntriesUpdated(taskId, entries))
+            }
+        }
+    }
 
     init {
         jsQuery.addHandler { raw ->
@@ -61,38 +82,83 @@ class WebviewBridge(
         ThemeSyncService.subscribe(this) { theme ->
             sendJson(BridgeProtocol.encodeTheme(theme))
         }
+        taskManager.addListener(taskListener)
     }
 
     private fun handleWebMessage(msg: WebToHostMessage) {
         when (msg) {
             is WebToHostMessage.Ready -> {
                 webReady.set(true)
+                val currentTask = file.taskId?.let { taskManager.getTask(it) }
+                val currentEntries = file.taskId?.let { taskManager.getEntries(it) }
                 val init = InitPayload(
                     tabKind = if (file.isNewTask) "newTask" else "session",
                     taskId = file.taskId,
-                    provider = file.providerId,
-                    title = file.displayTitle,
+                    title = currentTask?.title ?: file.displayTitle,
                     projectName = project.name,
                     projectPath = project.basePath ?: "",
                     theme = ThemeSyncService.currentTheme(),
+                    providers = taskManager.providerSnapshots(),
+                    task = currentTask,
+                    entries = currentEntries,
                 )
                 sendJson(BridgeProtocol.encodeInit(init), immediate = true)
                 flushPending()
+                if (file.isNewTask) {
+                    taskManager.providerSnapshots().forEach { p ->
+                        if (p.installed && p.config.isEmpty()) {
+                            taskManager.discoverModels(p.id, force = false)
+                        }
+                    }
+                }
             }
 
-            is WebToHostMessage.Ping -> {
-                val result = PingResult(
-                    ideVersion = ApplicationInfo.getInstance().fullVersion,
-                    jbrVersion = System.getProperty("java.version") ?: "unknown",
-                    serverTime = Instant.now().toString(),
-                )
-                sendJson(BridgeProtocol.encodeResponse(msg.id, ok = true, result = result))
+            is WebToHostMessage.RefreshProviders -> {
+                taskManager.refreshProviders()
             }
 
-            is WebToHostMessage.SimulateStream -> {
-                sendJson(BridgeProtocol.encodeResponse(msg.id, ok = true, result = mapOf("started" to true)))
-                startSimulatedStream(msg.prompt)
+            is WebToHostMessage.DiscoverModels -> {
+                taskManager.discoverModels(msg.providerId, msg.force)
             }
+
+            is WebToHostMessage.CreateTask -> {
+                try {
+                    val created = taskManager.createTask(msg.providerId, msg.text, msg.config)
+                    sendJson(BridgeProtocol.encodeResponse(msg.id, ok = true, result = mapOf("taskId" to created.id)))
+                    ApplicationManager.getApplication().invokeLater {
+                        if (!project.isDisposed) {
+                            project.service<OpenAirEditorService>().openSession(created.id, created.title)
+                        }
+                    }
+                } catch (e: Exception) {
+                    sendJson(BridgeProtocol.encodeResponse(msg.id, ok = false, error = e.message))
+                }
+            }
+
+            is WebToHostMessage.SendMessage -> {
+                try {
+                    taskManager.sendMessage(msg.taskId, msg.text)
+                    sendJson(BridgeProtocol.encodeResponse(msg.id, ok = true, result = mapOf("ok" to true)))
+                } catch (e: Exception) {
+                    sendJson(BridgeProtocol.encodeResponse(msg.id, ok = false, error = e.message))
+                }
+            }
+
+            is WebToHostMessage.StopTurn -> taskManager.stopTurn(msg.taskId)
+
+            is WebToHostMessage.AnswerPermission ->
+                taskManager.answerPermission(msg.taskId, msg.permissionId, msg.optionId)
+
+            is WebToHostMessage.SetTaskConfig ->
+                taskManager.setTaskConfig(msg.taskId, msg.optionId, msg.value)
+
+            is WebToHostMessage.RemoveQueued ->
+                taskManager.removeQueued(msg.taskId, msg.queueId)
+
+            is WebToHostMessage.SendQueuedNow ->
+                taskManager.sendQueuedNow(msg.taskId, msg.queueId)
+
+            is WebToHostMessage.OpenFile -> openFileInEditor(msg.path, msg.line)
 
             is WebToHostMessage.OpenNewTask -> {
                 ApplicationManager.getApplication().invokeLater {
@@ -103,20 +169,11 @@ class WebviewBridge(
             }
 
             is WebToHostMessage.OpenSession -> {
+                val task = taskManager.getTask(msg.taskId) ?: return
                 ApplicationManager.getApplication().invokeLater {
                     if (!project.isDisposed) {
-                        project.service<OpenAirEditorService>().openSession(
-                            taskId = msg.taskId.ifBlank { "demo-${System.currentTimeMillis()}" },
-                            title = msg.title,
-                            providerId = msg.provider ?: "claude-acp",
-                        )
+                        project.service<OpenAirEditorService>().openSession(task.id, task.title)
                     }
-                }
-            }
-
-            is WebToHostMessage.UpdateTitle -> {
-                if (msg.title.isNotBlank()) {
-                    file.displayTitle = msg.title
                 }
             }
 
@@ -126,26 +183,17 @@ class WebviewBridge(
         }
     }
 
-    private fun startSimulatedStream(prompt: String) {
-        val chunks = listOf(
-            StreamChunkPayload(kind = "thinking", text = "正在分析 CLion 项目「${project.name}」的上下文..."),
-            StreamChunkPayload(kind = "tool", toolTitle = "Read CMakeLists.txt", toolKind = "read", toolStatus = "running"),
-            StreamChunkPayload(kind = "tool", toolTitle = "Read CMakeLists.txt", toolKind = "read", toolStatus = "completed"),
-            StreamChunkPayload(kind = "text", text = "已通过 JCEF 桥收到你的消息：「$prompt」。\n\n"),
-            StreamChunkPayload(kind = "text", text = "这是来自 Kotlin Host（CLion ${ApplicationInfo.getInstance().fullVersion}）的 "),
-            StreamChunkPayload(kind = "text", text = "模拟流式推送。M1 阶段将此处替换为真实的 ACP v1/v2 子进程事件流。"),
-            StreamChunkPayload(kind = "done"),
-        )
-        val scheduler = AppExecutorUtil.getAppScheduledExecutorService()
-        synchronized(activeStreams) {
-            chunks.forEachIndexed { idx, chunk ->
-                val future = scheduler.schedule({
-                    if (!disposed.get()) {
-                        sendJson(BridgeProtocol.encodeStreamChunk(chunk))
-                    }
-                }, 140L * (idx + 1), TimeUnit.MILLISECONDS)
-                activeStreams.add(future)
-            }
+    private fun openFileInEditor(rawPath: String, line: Int?) {
+        val trimmed = rawPath.trim()
+        if (trimmed.isEmpty()) return
+        val target = File(trimmed).let { f ->
+            if (f.isAbsolute) f else File(project.basePath ?: "", trimmed)
+        }
+        ApplicationManager.getApplication().invokeLater {
+            if (project.isDisposed) return@invokeLater
+            val vf = LocalFileSystem.getInstance().refreshAndFindFileByIoFile(target) ?: return@invokeLater
+            val zeroBasedLine = ((line ?: 1) - 1).coerceAtLeast(0)
+            OpenFileDescriptor(project, vf, zeroBasedLine, 0).navigate(true)
         }
     }
 
@@ -175,10 +223,7 @@ class WebviewBridge(
 
     override fun dispose() {
         if (!disposed.compareAndSet(false, true)) return
-        synchronized(activeStreams) {
-            activeStreams.forEach { it.cancel(false) }
-            activeStreams.clear()
-        }
+        taskManager.removeListener(taskListener)
         jsQuery.dispose()
     }
 }

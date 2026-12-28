@@ -1,160 +1,121 @@
-import { useEffect, useRef, useState } from "react";
-import { onHostMessage, requestHost, sendToHost } from "../bridge/client";
-import type { InitPayload, PingResult, StreamChunkPayload } from "../bridge/types";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { requestHost, sendToHost } from "../bridge/client";
+import type { AgentEntry, AgentTask, InitPayload, ProviderSnapshot } from "../bridge/types";
+import { ConfigPickers } from "../components/ConfigPickers";
+import { Markdown } from "../components/Markdown";
+import { PermissionCard } from "../components/PermissionCard";
+import { PlanCard } from "../components/PlanCard";
+import { ThinkingFold } from "../components/ThinkingFold";
+import { ToolCard } from "../components/ToolCard";
 
-type TimelineItem =
-  | { id: string; role: "user"; text: string }
-  | {
-      id: string;
-      role: "agent";
-      thinking: string;
-      text: string;
-      tools: Array<{ title: string; kind: string; status: "running" | "completed" }>;
-      done: boolean;
-    };
+function statusLabel(status: AgentTask["status"]): string {
+  switch (status) {
+    case "starting":
+      return "启动中";
+    case "running":
+      return "运行中";
+    case "needsInput":
+      return "等待输入";
+    case "ready":
+      return "就绪";
+    case "failed":
+      return "失败";
+    case "limited":
+      return "已达限额";
+    case "archived":
+      return "已归档";
+  }
+}
 
-export function SessionView({ init }: { init: InitPayload }) {
-  const [items, setItems] = useState<TimelineItem[]>([
-    {
-      id: "welcome-user",
-      role: "user",
-      text: "请验证 CLion 编辑区 Chat UI 与宿主插件之间的双向通信和主题同步。",
-    },
-    {
-      id: "welcome-agent",
-      role: "agent",
-      thinking: "M0 阶段使用离线 CefSchemeHandlerFactory 加载 React 19 前端，避免暴露本地端口。",
-      text: "你好！这是 OpenAir 的 M0 编辑区 Chat UI 骨架。\n\n你可以点击上方「Ping Host」验证 Request/Response 通信，或点击「模拟流式输出」验证增量流式推送。在 CLion 中切换浅色/深色主题时，此页面颜色会自动联动。",
-      tools: [{ title: "verify_jcef_bridge", kind: "execute", status: "completed" }],
-      done: true,
-    },
-  ]);
+function formatTokens(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
+  return String(n);
+}
+
+export function SessionView({
+  init,
+  providers,
+  task,
+  entries,
+}: {
+  init: InitPayload;
+  providers: ProviderSnapshot[];
+  task: AgentTask | null;
+  entries: AgentEntry[];
+}) {
   const [draft, setDraft] = useState("");
-  const [streaming, setStreaming] = useState(false);
-  const [pingInfo, setPingInfo] = useState<string>("尚未 Ping Host");
-  const bottomRef = useRef<HTMLDivElement>(null);
+  const [stickToBottom, setStickToBottom] = useState(true);
+  const streamRef = useRef<HTMLDivElement>(null);
+
+  const busy = task
+    ? task.status === "starting" || task.status === "running" || task.status === "needsInput"
+    : false;
+
+  const providerName = useMemo(() => {
+    const id = task?.provider;
+    if (!id) return "Agent";
+    return providers.find((p) => p.id === id)?.name ?? id;
+  }, [providers, task?.provider]);
 
   useEffect(() => {
-    const off = onHostMessage((msg) => {
-      if (msg.type !== "streamChunk") return;
-      applyChunk(msg.payload);
-    });
-    return off;
-  }, []);
-
-  useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [items]);
-
-  const applyChunk = (chunk: StreamChunkPayload) => {
-    setItems((prev) => {
-      const next = [...prev];
-      const last = next[next.length - 1];
-      let target: Extract<TimelineItem, { role: "agent" }>;
-      if (last && last.role === "agent" && !last.done) {
-        target = { ...last, tools: [...last.tools] };
-        next[next.length - 1] = target;
-      } else {
-        target = {
-          id: `agent-${Date.now()}-${next.length}`,
-          role: "agent",
-          thinking: "",
-          text: "",
-          tools: [],
-          done: false,
-        };
-        next.push(target);
-      }
-
-      if (chunk.kind === "thinking" && chunk.text) {
-        target.thinking += chunk.text;
-      } else if (chunk.kind === "text" && chunk.text) {
-        target.text += chunk.text;
-      } else if (chunk.kind === "tool" && chunk.toolTitle) {
-        const idx = target.tools.findIndex((t) => t.title === chunk.toolTitle);
-        const toolEntry = {
-          title: chunk.toolTitle,
-          kind: chunk.toolKind ?? "other",
-          status: chunk.toolStatus ?? "running",
-        };
-        if (idx >= 0) {
-          target.tools[idx] = toolEntry;
-        } else {
-          target.tools.push(toolEntry);
-        }
-      } else if (chunk.kind === "done") {
-        target.done = true;
-        setStreaming(false);
-      }
-      return next;
-    });
-  };
-
-  const handlePing = async () => {
-    const started = performance.now();
-    try {
-      const res = await requestHost<PingResult>((id) => ({ type: "ping", id }));
-      const elapsed = Math.round(performance.now() - started);
-      setPingInfo(
-        `已连接 · CLion ${res.ideVersion} · JBR ${res.jbrVersion} · ${elapsed} ms`,
-      );
-    } catch (err) {
-      setPingInfo(`Ping 失败：${err instanceof Error ? err.message : String(err)}`);
+    if (!stickToBottom) return;
+    const el = streamRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
     }
+  }, [entries, stickToBottom]);
+
+  const handleScroll = () => {
+    const el = streamRef.current;
+    if (!el) return;
+    const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+    setStickToBottom(distance < 48);
   };
 
-  const triggerSimulate = async (promptText: string) => {
-    if (streaming) return;
-    setStreaming(true);
-    setItems((prev) => [
-      ...prev,
-      { id: `user-${Date.now()}`, role: "user", text: promptText },
-      {
-        id: `agent-${Date.now() + 1}`,
-        role: "agent",
-        thinking: "",
-        text: "",
-        tools: [],
-        done: false,
-      },
-    ]);
-    try {
-      await requestHost((id) => ({ type: "simulateStream", id, prompt: promptText }));
-    } catch (err) {
-      setStreaming(false);
-      setItems((prev) => [
-        ...prev,
-        {
-          id: `agent-err-${Date.now()}`,
-          role: "agent",
-          thinking: "",
-          text: `调用 Host 失败：${err instanceof Error ? err.message : String(err)}`,
-          tools: [],
-          done: true,
-        },
-      ]);
+  const scrollToBottom = () => {
+    const el = streamRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+      setStickToBottom(true);
     }
   };
 
   const handleSend = () => {
+    if (!task) return;
     const text = draft.trim();
-    if (!text || streaming) return;
+    if (!text) return;
     setDraft("");
-    void triggerSimulate(text);
+    setStickToBottom(true);
+    void requestHost((id) => ({ type: "sendMessage", id, taskId: task.id, text })).catch(
+      (err) => console.error("sendMessage failed:", err),
+    );
   };
+
+  if (!task) {
+    return <div className="oa-loading">会话不存在或已被删除。</div>;
+  }
+
+  const lastEntryIdx = entries.length - 1;
+  const usagePct =
+    task.usage && task.usage.size > 0
+      ? Math.min(100, Math.round((task.usage.used / task.usage.size) * 100))
+      : null;
 
   return (
     <div className="oa-shell">
       <header className="oa-header">
         <div className="oa-header-left">
-          <span className="oa-badge oa-badge-accent">{init.provider ?? "ACP"}</span>
-          <span className="oa-header-title">{init.title}</span>
-          <span className="oa-badge">{init.projectName}</span>
+          <span className="oa-badge oa-badge-accent">{providerName}</span>
+          <span className="oa-header-title" title={task.cwd}>
+            {task.title}
+          </span>
+          <span className={`oa-badge oa-status-pill-${task.status}`}>
+            {statusLabel(task.status)}
+          </span>
         </div>
         <div className="oa-header-right">
-          <span className="oa-badge">
-            {init.theme.isDark ? "Dark Theme" : "Light Theme"}
-          </span>
+          <span className="oa-badge">{init.projectName}</span>
           <button
             type="button"
             className="oa-btn"
@@ -165,62 +126,126 @@ export function SessionView({ init }: { init: InitPayload }) {
         </div>
       </header>
 
-      <div className="oa-verify-bar">
-        <span>{pingInfo}</span>
-        <div className="oa-verify-actions">
-          <button type="button" className="oa-btn" onClick={() => void handlePing()}>
-            Ping Host
-          </button>
-          <button
-            type="button"
-            className="oa-btn"
-            disabled={streaming}
-            onClick={() => void triggerSimulate("检查 CMakeLists.txt 并给出构建建议")}
-          >
-            {streaming ? "流式推送中..." : "模拟流式输出"}
-          </button>
-        </div>
-      </div>
-
-      <main className="oa-stream">
+      <main className="oa-stream" ref={streamRef} onScroll={handleScroll}>
         <div className="oa-stream-inner">
-          {items.map((item) =>
-            item.role === "user" ? (
-              <div key={item.id} className="oa-msg-user">
-                {item.text}
-              </div>
-            ) : (
-              <div key={item.id} className="oa-msg-agent">
-                {item.thinking && (
-                  <details className="oa-fold" open={!item.done}>
-                    <summary>{item.done ? "思考过程（已折叠）" : "思考中..."}</summary>
-                    <div className="oa-fold-body">{item.thinking}</div>
-                  </details>
-                )}
-                {item.tools.map((tool) => (
-                  <div key={tool.title} className="oa-tool-card">
-                    <span>
-                      [{tool.kind}] {tool.title}
-                    </span>
-                    <span className="oa-tool-status">
-                      {tool.status === "running" ? "运行中..." : "已完成"}
-                    </span>
+          {entries.map((entry, idx) => {
+            switch (entry.type) {
+              case "user":
+                return (
+                  <div key={idx} className="oa-msg-user">
+                    {entry.text}
                   </div>
-                ))}
-                {item.text && <div className="oa-agent-text">{item.text}</div>}
-              </div>
-            ),
+                );
+              case "thought":
+                return (
+                  <ThinkingFold
+                    key={idx}
+                    text={entry.text ?? ""}
+                    streaming={busy && idx === lastEntryIdx}
+                  />
+                );
+              case "agent":
+                return (
+                  <div key={idx} className="oa-agent-card">
+                    <Markdown text={entry.text ?? ""} />
+                  </div>
+                );
+              case "tool":
+                return <ToolCard key={entry.id ?? idx} entry={entry} />;
+              case "plan":
+                return <PlanCard key={idx} entry={entry} />;
+              case "permission":
+                return (
+                  <PermissionCard
+                    key={entry.permissionId ?? idx}
+                    taskId={task.id}
+                    entry={entry}
+                  />
+                );
+              case "notice":
+                return (
+                  <div key={idx} className="oa-notice">
+                    <strong>{entry.title}</strong>
+                    {entry.description ? ` · ${entry.description}` : ""}
+                  </div>
+                );
+              case "error":
+                return (
+                  <div
+                    key={idx}
+                    className={`oa-banner ${entry.warning ? "oa-banner-warn" : "oa-banner-err"}`}
+                  >
+                    {entry.message}
+                  </div>
+                );
+              default:
+                return null;
+            }
+          })}
+
+          {busy && (
+            <div className="oa-working-row">
+              <span className="oa-spinner" />
+              <span>
+                {task.status === "starting"
+                  ? "正在启动 Agent 会话…"
+                  : task.status === "needsInput"
+                    ? "等待你批准权限请求…"
+                    : "正在思考与执行…"}
+              </span>
+            </div>
           )}
-          <div ref={bottomRef} />
         </div>
       </main>
 
+      {!stickToBottom && (
+        <button type="button" className="oa-scroll-btn" onClick={scrollToBottom}>
+          ↓ 回到底部
+        </button>
+      )}
+
       <footer className="oa-composer-wrap">
+        {task.queue.length > 0 && (
+          <div className="oa-queue-list">
+            {task.queue.map((q) => (
+              <div key={q.id} className="oa-queue-item">
+                <span className="oa-queue-text" title={q.text}>
+                  排队中：{q.text}
+                </span>
+                <div className="oa-queue-actions">
+                  <button
+                    type="button"
+                    className="oa-btn oa-btn-ghost"
+                    onClick={() =>
+                      sendToHost({ type: "sendQueuedNow", taskId: task.id, queueId: q.id })
+                    }
+                  >
+                    立即发送
+                  </button>
+                  <button
+                    type="button"
+                    className="oa-btn oa-btn-ghost"
+                    onClick={() =>
+                      sendToHost({ type: "removeQueued", taskId: task.id, queueId: q.id })
+                    }
+                  >
+                    移除
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
         <div className="oa-composer">
           <textarea
             className="oa-textarea"
             rows={2}
-            placeholder="输入消息并按 Enter 或点击发送（M0 将触发模拟流式回复）..."
+            placeholder={
+              busy
+                ? "Agent 正在工作，输入后将加入队列（Enter 排队，Shift+Enter 换行）…"
+                : "继续提问或给出指令（Enter 发送，Shift+Enter 换行）…"
+            }
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
@@ -231,17 +256,42 @@ export function SessionView({ init }: { init: InitPayload }) {
             }}
           />
           <div className="oa-composer-footer">
-            <span className="oa-hint">
-              Shift+Enter 换行 · Enter 发送 · Session ID: {init.taskId ?? "-"}
-            </span>
-            <button
-              type="button"
-              className="oa-btn oa-btn-primary"
-              disabled={!draft.trim() || streaming}
-              onClick={handleSend}
-            >
-              发送
-            </button>
+            <div className="oa-composer-tools">
+              <ConfigPickers
+                options={task.config}
+                disabled={task.status === "archived"}
+                onChange={(optionId, value) =>
+                  sendToHost({ type: "setTaskConfig", taskId: task.id, optionId, value })
+                }
+              />
+              {task.usage && usagePct !== null && (
+                <span
+                  className="oa-hint"
+                  title={`上下文窗口：${task.usage.used} / ${task.usage.size} tokens`}
+                >
+                  {formatTokens(task.usage.used)} / {formatTokens(task.usage.size)} ({usagePct}%)
+                </span>
+              )}
+            </div>
+            <div className="oa-composer-btns">
+              {busy && (
+                <button
+                  type="button"
+                  className="oa-btn"
+                  onClick={() => sendToHost({ type: "stopTurn", taskId: task.id })}
+                >
+                  停止
+                </button>
+              )}
+              <button
+                type="button"
+                className="oa-btn oa-btn-primary"
+                disabled={!draft.trim() || task.status === "archived"}
+                onClick={handleSend}
+              >
+                {busy ? "排队发送" : "发送"}
+              </button>
+            </div>
           </div>
         </div>
       </footer>

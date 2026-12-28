@@ -1,8 +1,13 @@
 package com.openair.ide.bridge
 
 import com.google.gson.Gson
+import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.openair.session.AgentConfigChoice
+import com.openair.session.AgentEntry
+import com.openair.session.AgentTask
+import com.openair.session.ProviderSnapshot
 import java.awt.Color
 
 data class ThemeTokens(
@@ -39,34 +44,34 @@ data class ThemeTokens(
 data class InitPayload(
     val tabKind: String,
     val taskId: String? = null,
-    val provider: String? = null,
     val title: String,
     val projectName: String,
     val projectPath: String,
     val theme: ThemeTokens,
-)
-
-data class StreamChunkPayload(
-    val kind: String,
-    val text: String? = null,
-    val toolTitle: String? = null,
-    val toolKind: String? = null,
-    val toolStatus: String? = null,
-)
-
-data class PingResult(
-    val ideVersion: String,
-    val jbrVersion: String,
-    val serverTime: String,
+    val providers: List<ProviderSnapshot>,
+    val task: AgentTask? = null,
+    val entries: List<AgentEntry>? = null,
 )
 
 sealed interface WebToHostMessage {
     data object Ready : WebToHostMessage
-    data class Ping(val id: String) : WebToHostMessage
-    data class SimulateStream(val id: String, val prompt: String) : WebToHostMessage
+    data object RefreshProviders : WebToHostMessage
+    data class DiscoverModels(val providerId: String, val force: Boolean) : WebToHostMessage
+    data class CreateTask(
+        val id: String,
+        val providerId: String,
+        val text: String,
+        val config: List<AgentConfigChoice>,
+    ) : WebToHostMessage
+    data class SendMessage(val id: String, val taskId: String, val text: String) : WebToHostMessage
+    data class StopTurn(val taskId: String) : WebToHostMessage
+    data class AnswerPermission(val taskId: String, val permissionId: Int, val optionId: String?) : WebToHostMessage
+    data class SetTaskConfig(val taskId: String, val optionId: String, val value: String) : WebToHostMessage
+    data class RemoveQueued(val taskId: String, val queueId: String) : WebToHostMessage
+    data class SendQueuedNow(val taskId: String, val queueId: String) : WebToHostMessage
+    data class OpenFile(val path: String, val line: Int?) : WebToHostMessage
     data object OpenNewTask : WebToHostMessage
-    data class OpenSession(val taskId: String, val title: String, val provider: String?) : WebToHostMessage
-    data class UpdateTitle(val title: String) : WebToHostMessage
+    data class OpenSession(val taskId: String) : WebToHostMessage
     data class Unknown(val type: String) : WebToHostMessage
 }
 
@@ -78,19 +83,58 @@ object BridgeProtocol {
         val type = obj.get("type")?.asString ?: ""
         return when (type) {
             "ready" -> WebToHostMessage.Ready
-            "ping" -> WebToHostMessage.Ping(id = obj.get("id")?.asString ?: "")
-            "simulateStream" -> WebToHostMessage.SimulateStream(
+            "refreshProviders" -> WebToHostMessage.RefreshProviders
+            "discoverModels" -> WebToHostMessage.DiscoverModels(
+                providerId = obj.get("providerId")?.asString ?: "",
+                force = obj.get("force")?.takeIf(JsonElement::isJsonPrimitive)?.asBoolean ?: false,
+            )
+            "createTask" -> {
+                val choices = obj.get("config")?.takeIf(JsonElement::isJsonArray)?.asJsonArray?.mapNotNull { el ->
+                    val c = el.takeIf(JsonElement::isJsonObject)?.asJsonObject ?: return@mapNotNull null
+                    val id = c.get("id")?.asString ?: return@mapNotNull null
+                    val value = c.get("value")?.asString ?: return@mapNotNull null
+                    AgentConfigChoice(id, value)
+                }.orEmpty()
+                WebToHostMessage.CreateTask(
+                    id = obj.get("id")?.asString ?: "",
+                    providerId = obj.get("providerId")?.asString ?: "claude-acp",
+                    text = obj.get("text")?.asString ?: "",
+                    config = choices,
+                )
+            }
+            "sendMessage" -> WebToHostMessage.SendMessage(
                 id = obj.get("id")?.asString ?: "",
-                prompt = obj.get("prompt")?.asString ?: "",
+                taskId = obj.get("taskId")?.asString ?: "",
+                text = obj.get("text")?.asString ?: "",
+            )
+            "stopTurn" -> WebToHostMessage.StopTurn(
+                taskId = obj.get("taskId")?.asString ?: "",
+            )
+            "answerPermission" -> WebToHostMessage.AnswerPermission(
+                taskId = obj.get("taskId")?.asString ?: "",
+                permissionId = obj.get("permissionId")?.asInt ?: 0,
+                optionId = obj.get("optionId")?.takeIf { !it.isJsonNull }?.asString,
+            )
+            "setTaskConfig" -> WebToHostMessage.SetTaskConfig(
+                taskId = obj.get("taskId")?.asString ?: "",
+                optionId = obj.get("optionId")?.asString ?: "",
+                value = obj.get("value")?.asString ?: "",
+            )
+            "removeQueued" -> WebToHostMessage.RemoveQueued(
+                taskId = obj.get("taskId")?.asString ?: "",
+                queueId = obj.get("queueId")?.asString ?: "",
+            )
+            "sendQueuedNow" -> WebToHostMessage.SendQueuedNow(
+                taskId = obj.get("taskId")?.asString ?: "",
+                queueId = obj.get("queueId")?.asString ?: "",
+            )
+            "openFile" -> WebToHostMessage.OpenFile(
+                path = obj.get("path")?.asString ?: "",
+                line = obj.get("line")?.takeIf { !it.isJsonNull && it.isJsonPrimitive }?.asInt,
             )
             "openNewTask" -> WebToHostMessage.OpenNewTask
             "openSession" -> WebToHostMessage.OpenSession(
                 taskId = obj.get("taskId")?.asString ?: "",
-                title = obj.get("title")?.asString ?: "Session",
-                provider = obj.get("provider")?.takeIf { !it.isJsonNull }?.asString,
-            )
-            "updateTitle" -> WebToHostMessage.UpdateTitle(
-                title = obj.get("title")?.asString ?: "",
             )
             else -> WebToHostMessage.Unknown(type)
         }
@@ -101,6 +145,20 @@ object BridgeProtocol {
 
     fun encodeTheme(theme: ThemeTokens): String =
         gson.toJson(mapOf("type" to "theme", "payload" to theme))
+
+    fun encodeProviders(providers: List<ProviderSnapshot>): String =
+        gson.toJson(mapOf("type" to "providers", "payload" to providers))
+
+    fun encodeTaskUpdated(task: AgentTask): String =
+        gson.toJson(mapOf("type" to "taskUpdated", "payload" to task))
+
+    fun encodeEntriesUpdated(taskId: String, entries: List<AgentEntry>): String =
+        gson.toJson(
+            mapOf(
+                "type" to "entriesUpdated",
+                "payload" to mapOf("taskId" to taskId, "entries" to entries),
+            ),
+        )
 
     fun encodeResponse(id: String, ok: Boolean, result: Any? = null, error: String? = null): String {
         val map = linkedMapOf<String, Any?>(
@@ -115,7 +173,4 @@ object BridgeProtocol {
         }
         return gson.toJson(map)
     }
-
-    fun encodeStreamChunk(payload: StreamChunkPayload): String =
-        gson.toJson(mapOf("type" to "streamChunk", "payload" to payload))
 }
