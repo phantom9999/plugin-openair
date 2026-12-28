@@ -1,5 +1,6 @@
 import { sendToHost } from "../bridge/client";
 import type { AgentEntry } from "../bridge/types";
+import { Icon } from "./Icons";
 
 export function PermissionCard({
   taskId,
@@ -21,36 +22,42 @@ export function PermissionCard({
     });
   };
 
+  if (answered) {
+    return (
+      <div className="oa-permission-resolved">
+        <Icon name="shield" size={13} className="oa-tool-icon" />
+        <span className="oa-permission-resolved-title">{entry.title}</span>
+        <span className="oa-tool-meta">{entry.chosen}</span>
+      </div>
+    );
+  }
+
   return (
-    <div className={`oa-permission-card ${answered ? "oa-permission-done" : ""}`}>
+    <div className="oa-permission-card">
       <div className="oa-permission-head">
-        <span className="oa-permission-title">
-          {answered ? "权限请求已处理" : "需要你的批准"}
-        </span>
-        {answered && <span className="oa-badge">{entry.chosen}</span>}
+        <Icon name="shield" size={14} className="oa-permission-icon" />
+        <span>需要你的批准</span>
       </div>
       <div className="oa-permission-desc">{entry.title}</div>
       {entry.command && <pre className="oa-tool-cmd">$ {entry.command}</pre>}
-      {!answered && (
-        <div className="oa-permission-actions">
-          {options.map((opt) => {
-            const isAllow = opt.kind.startsWith("allow");
-            return (
-              <button
-                key={opt.id}
-                type="button"
-                className={`oa-btn ${isAllow ? "oa-btn-primary" : ""}`}
-                onClick={() => answer(opt.id)}
-              >
-                {opt.name}
-              </button>
-            );
-          })}
-          <button type="button" className="oa-btn" onClick={() => answer(null)}>
-            取消
-          </button>
-        </div>
-      )}
+      <div className="oa-permission-actions">
+        {options.map((opt) => {
+          const isAllow = opt.kind.startsWith("allow");
+          return (
+            <button
+              key={opt.id}
+              type="button"
+              className={`oa-btn ${isAllow ? "oa-btn-primary" : ""}`}
+              onClick={() => answer(opt.id)}
+            >
+              {opt.name}
+            </button>
+          );
+        })}
+        <button type="button" className="oa-btn oa-btn-ghost" onClick={() => answer(null)}>
+          取消
+        </button>
+      </div>
     </div>
   );
 }

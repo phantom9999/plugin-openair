@@ -73,4 +73,29 @@ class AcpNormalizerTest {
         assertEquals("plan", out2[0].str("sessionUpdate"))
         assertEquals(0, out2[0].arr("entries")?.size())
     }
+
+    @Test
+    fun `normalizes v2 diff without git b prefix and preserves unifiedDiff`() {
+        val norm = AcpNormalizer()
+        val update = JsonParser.parseString(
+            """{
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": "edit-1",
+                "name": "Edit",
+                "content": [{
+                    "type": "diff",
+                    "changes": [{"path": "/repo/CMakeLists.txt"}],
+                    "patch": {
+                        "text": "--- CMakeLists.txt\n+++ CMakeLists.txt\n@@ -1,1 +1,1 @@\n-set(CMAKE_CXX_STANDARD 17)\n+set(CMAKE_CXX_STANDARD 14)"
+                    }
+                }]
+            }""",
+        ).asJsonObject
+        val out = norm.normalize("s1", update)
+        val diff = out[0].arr("content")?.get(0)?.asJsonObject!!
+        assertEquals("/repo/CMakeLists.txt", diff.str("path"))
+        assertEquals("set(CMAKE_CXX_STANDARD 17)", diff.str("oldText"))
+        assertEquals("set(CMAKE_CXX_STANDARD 14)", diff.str("newText"))
+        assertTrue(diff.str("unifiedDiff")!!.contains("+set(CMAKE_CXX_STANDARD 14)"))
+    }
 }

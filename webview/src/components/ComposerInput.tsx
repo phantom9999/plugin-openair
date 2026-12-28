@@ -8,6 +8,7 @@ import {
 } from "react";
 import { onHostMessage, requestHost } from "../bridge/client";
 import type { AgentCommand, AgentImage, ProjectFileMatch } from "../bridge/types";
+import { Icon } from "./Icons";
 
 type PopupState =
   | { kind: "files"; start: number; query: string; items: ProjectFileMatch[] }
@@ -106,6 +107,15 @@ export function ComposerInput({
       if (searchTimer.current !== null) window.clearTimeout(searchTimer.current);
     };
   }, []);
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    const max = 200;
+    const min = rows <= 2 ? 36 : 72;
+    el.style.height = `${Math.min(Math.max(el.scrollHeight, min), max)}px`;
+  }, [value, rows]);
 
   const updateCompletion = (text: string, caret: number) => {
     const before = text.slice(0, caret);
@@ -336,13 +346,15 @@ export function ComposerInput({
                 />
                 <button
                   type="button"
-                  className="oa-btn oa-btn-ghost"
+                  className="oa-composer-icon-btn"
                   disabled={disabled}
+                  aria-label="附加图片"
                   title="附加图片（也可直接粘贴剪贴板图片）"
                   onClick={() => fileInputRef.current?.click()}
                 >
-                  + 图片
+                  <Icon name="plus" size={15} />
                 </button>
+                <span className="oa-composer-divider" />
               </>
             )}
             {toolbarLeft}

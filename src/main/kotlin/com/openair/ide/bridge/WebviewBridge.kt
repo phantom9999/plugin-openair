@@ -181,7 +181,11 @@ class WebviewBridge(
                     sendJson(BridgeProtocol.encodeResponse(msg.id, ok = true, result = mapOf("taskId" to created.id)))
                     ApplicationManager.getApplication().invokeLater {
                         if (!project.isDisposed) {
-                            project.service<OpenAirEditorService>().openSession(created.id, created.title)
+                            project.service<OpenAirEditorService>().openSession(
+                                taskId = created.id,
+                                title = created.title,
+                                closeNewTask = file.isNewTask,
+                            )
                         }
                     }
                 } catch (e: Exception) {

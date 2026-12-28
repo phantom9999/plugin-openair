@@ -1,3 +1,6 @@
+import { Icon } from "./Icons";
+import { Markdown, stripInlineMarkdown } from "./Markdown";
+
 export function ThinkingFold({
   text,
   streaming,
@@ -5,17 +8,23 @@ export function ThinkingFold({
   text: string;
   streaming: boolean;
 }) {
-  const firstLine = text.split("\n").find((l) => l.trim())?.trim() ?? "";
-  const preview = firstLine.length > 72 ? `${firstLine.slice(0, 72)}…` : firstLine;
+  const firstLine = text.split("\n").find((l) => l.trim()) ?? "";
+  const cleaned = stripInlineMarkdown(firstLine);
+  const preview = cleaned.length > 88 ? `${cleaned.slice(0, 88)}…` : cleaned;
 
   return (
     <details className="oa-fold" open={streaming}>
       <summary className="oa-fold-summary">
-        <span className={streaming ? "oa-thinking-live" : "oa-thinking-done"}>
-          {streaming ? "思考中…" : preview || "思考过程"}
-        </span>
+        <Icon name="chevron-right" size={12} className="oa-chevron" />
+        {streaming ? (
+          <span className="oa-shimmer">思考中…</span>
+        ) : (
+          <span className="oa-fold-preview">{preview || "思考过程"}</span>
+        )}
       </summary>
-      <div className="oa-fold-body">{text}</div>
+      <div className="oa-fold-body">
+        <Markdown text={text} />
+      </div>
     </details>
   );
 }

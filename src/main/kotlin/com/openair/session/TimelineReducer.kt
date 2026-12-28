@@ -217,10 +217,15 @@ class TimelineReducer(initialEntries: List<AgentEntry> = emptyList()) {
             }
 
             "notice" -> {
+                val title = update.str("title") ?: ""
+                val description = update.str("description") ?: ""
+                if (isIgnoredNotice(title, description)) {
+                    return false
+                }
                 entries.add(
                     AgentEntry.notice(
-                        title = update.str("title") ?: "",
-                        description = update.str("description") ?: "",
+                        title = title,
+                        description = description,
                         severity = update.str("severity")?.takeIf { it.isNotBlank() } ?: "info",
                     ),
                 )
@@ -299,7 +304,7 @@ class TimelineReducer(initialEntries: List<AgentEntry> = emptyList()) {
                 when (item.str("type")) {
                     "content" -> contentText(item.get("content"))?.let(texts::add)
                     "text" -> item.str("text")?.let(texts::add)
-                    "diff" -> parseDiff(item)?.let(newDiffs::add)
+                    "diff" -> parseDiff(item, raw)?.let(newDiffs::add)
                 }
             }
             if (texts.isNotEmpty()) {
@@ -355,12 +360,47 @@ class TimelineReducer(initialEntries: List<AgentEntry> = emptyList()) {
             else -> null
         }
 
-        private fun parseDiff(item: JsonObject): AgentToolDiff? {
+        private fun splitDiffLines(text: String?): List<String> =
+            if (text.isNullOrEmpty()) emptyList() else text.replace("\r\n", "\n").removeSuffix("\n").split('\n')
+
+        private fun diffFromUnified(path: String, unified: String): AgentToolDiff {
+            var added = 0
+            var removed = 0
+            val lines = unified.replace("\r\n", "\n").trimEnd('\n').lineSequence()
+            for (line in lines) {
+                when {
+                    line.startsWith("+++") || line.startsWith("---") || line.startsWith("@@") -> Unit
+                    line.startsWith("+") -> added++
+                    line.startsWith("-") -> removed++
+                }
+            }
+            return AgentToolDiff(
+                path = path,
+                added = added,
+                removed = removed,
+                patch = unified.replace("\r\n", "\n").trimEnd('\n').takeIf { it.isNotBlank() },
+            )
+        }
+
+        private fun parseDiff(item: JsonObject, rawInput: JsonObject? = null): AgentToolDiff? {
             val path = item.str("path") ?: return null
-            val oldText = item.str("oldText")
-            val newText = item.str("newText") ?: ""
-            val oldLines = oldText?.lines().orEmpty()
-            val newLines = if (newText.isEmpty()) emptyList() else newText.lines()
+            item.str("unifiedDiff")?.takeIf { it.isNotBlank() }?.let {
+                return diffFromUnified(path, it)
+            }
+            var oldText = item.str("oldText") ?: item.str("old")
+            var newText = item.str("newText") ?: item.str("new")
+            if (oldText.isNullOrEmpty() && newText.isNullOrEmpty() && rawInput != null) {
+                val rawPath = rawInput.str("file_path")
+                if (rawPath == null || rawPath == path || path.endsWith("/$rawPath") || rawPath.endsWith("/$path")) {
+                    oldText = rawInput.str("old_string") ?: oldText
+                    newText = rawInput.str("new_string") ?: newText
+                }
+            }
+            if (oldText.isNullOrEmpty() && newText.isNullOrEmpty()) {
+                return AgentToolDiff(path = path, added = 0, removed = 0, patch = null)
+            }
+            val oldLines = splitDiffLines(oldText)
+            val newLines = splitDiffLines(newText)
             var added = 0
             var removed = 0
             val patch = buildString {
@@ -414,6 +454,12 @@ class TimelineReducer(initialEntries: List<AgentEntry> = emptyList()) {
 
         private fun isBareToolName(title: String): Boolean =
             title.isBlank() || title.none { it == ' ' || it == '/' || it == '\\' || it == ':' }
+
+        private fun isIgnoredNotice(title: String, description: String): Boolean {
+            val combined = "$title\n$description"
+            return combined.contains("auto-mode-classifier-billing") ||
+                combined.contains("no longer charge for classifier requests")
+        }
 
         internal fun truncateTail(text: String, maxChars: Int): String =
             if (text.length <= maxChars) text else "…(truncated)\n" + text.substring(text.length - maxChars)

@@ -273,61 +273,96 @@ class AcpNormalizer {
 
         private fun v1Diffs(diff: JsonObject): JsonArray {
             val out = JsonArray()
-            val patchText = diff.get("patch")?.takeIf { it.isJsonObject }?.asJsonObject?.str("text") ?: ""
-            val files = splitPatchByFile(patchText)
+            val patchEl = diff.get("patch")
+            val patchText = when {
+                patchEl == null || patchEl.isJsonNull -> ""
+                patchEl.isJsonPrimitive && patchEl.asJsonPrimitive.isString -> patchEl.asString
+                patchEl.isJsonObject -> patchEl.asJsonObject.str("text") ?: ""
+                else -> ""
+            }
+            val files = parsePatchFiles(patchText)
             val changes = diff.get("changes")?.takeIf { it.isJsonArray }?.asJsonArray ?: return out
             for (changeEl in changes) {
                 val change = changeEl.takeIf { it.isJsonObject }?.asJsonObject ?: continue
                 val path = change.str("path") ?: continue
-                val matchedPatch = files.firstOrNull { (filePath, _) ->
-                    filePath.isNotEmpty() && (filePath == path || path.endsWith("/$filePath"))
-                }?.second ?: ""
-                val (oldText, newText) = textsFromPatch(matchedPatch)
+                val matched = files
+                    .filter { f -> f.path.isNotEmpty() && (f.path == path || path.endsWith("/${f.path}") || f.path.endsWith("/$path")) }
+                    .maxByOrNull { it.path.length }
+                    ?: if (files.size == 1 && changes.size() == 1) files.first() else null
                 out.add(JsonObject().apply {
                     addProperty("type", "diff")
                     addProperty("path", path)
-                    addProperty("oldText", oldText)
-                    addProperty("newText", newText)
+                    if (matched != null) {
+                        addProperty("oldText", matched.old)
+                        addProperty("newText", matched.new)
+                        addProperty("unifiedDiff", matched.patch)
+                    } else {
+                        val oldText = change.str("oldText") ?: change.str("old") ?: ""
+                        val newText = change.str("newText") ?: change.str("new") ?: ""
+                        addProperty("oldText", oldText)
+                        addProperty("newText", newText)
+                    }
                 })
             }
             return out
         }
 
-        private fun splitPatchByFile(patch: String): List<Pair<String, String>> {
-            if (patch.isBlank()) return emptyList()
-            val result = mutableListOf<Pair<String, String>>()
-            val sections = patch.split(Regex("(?=^diff --git )", RegexOption.MULTILINE))
-            for (section in sections) {
-                if (section.isBlank()) continue
-                val header = Regex("^\\+\\+\\+ b/(.+)$", RegexOption.MULTILINE).find(section)
-                    ?: Regex("^diff --git a/.+ b/(.+)$", RegexOption.MULTILINE).find(section)
-                val path = header?.groupValues?.get(1)?.trim() ?: ""
-                result.add(path to section)
-            }
-            return result
+        private class PatchedFile(
+            var path: String = "",
+            val oldBuf: StringBuilder = StringBuilder(),
+            val newBuf: StringBuilder = StringBuilder(),
+            val patchBuf: StringBuilder = StringBuilder(),
+        ) {
+            val old: String get() = oldBuf.toString()
+            val new: String get() = newBuf.toString()
+            val patch: String get() = patchBuf.toString()
         }
 
-        private fun textsFromPatch(patch: String): Pair<String, String> {
-            val oldLines = mutableListOf<String>()
-            val newLines = mutableListOf<String>()
+        private fun appendLine(sb: StringBuilder, line: String) {
+            if (sb.isNotEmpty()) sb.append('\n')
+            sb.append(line)
+        }
+
+        private fun parsePatchFiles(patch: String): List<PatchedFile> {
+            if (patch.isBlank()) return emptyList()
+            val files = mutableListOf<PatchedFile>()
             var inHunk = false
-            for (line in patch.lineSequence()) {
-                if (line.startsWith("@@ ")) {
-                    inHunk = true
+            for (rawLine in patch.replace("\r\n", "\n").lineSequence()) {
+                if (rawLine.startsWith("diff --git ")) {
+                    files.add(PatchedFile())
+                    inHunk = false
                     continue
                 }
-                if (!inHunk) continue
+                if (!inHunk && (rawLine.startsWith("+++ ") || rawLine.startsWith("--- "))) {
+                    val rawPath = rawLine.substring(4).substringBefore('\t').trimEnd()
+                    val clean = when {
+                        rawPath.startsWith("b/") -> rawPath.substring(2)
+                        rawPath.startsWith("a/") -> rawPath.substring(2)
+                        else -> rawPath
+                    }
+                    if (files.isEmpty()) files.add(PatchedFile())
+                    if (clean != "/dev/null" && clean.isNotEmpty()) {
+                        files.last().path = clean
+                    }
+                    continue
+                }
+                if (rawLine.startsWith("@@")) {
+                    inHunk = true
+                    if (files.isEmpty()) files.add(PatchedFile())
+                }
+                val file = files.lastOrNull()?.takeIf { inHunk } ?: continue
+                appendLine(file.patchBuf, rawLine)
                 when {
-                    line.startsWith("+") -> newLines.add(line.substring(1))
-                    line.startsWith("-") -> oldLines.add(line.substring(1))
-                    line.startsWith(" ") -> {
-                        val content = line.substring(1)
-                        oldLines.add(content)
-                        newLines.add(content)
+                    rawLine.startsWith("-") -> appendLine(file.oldBuf, rawLine.substring(1))
+                    rawLine.startsWith("+") -> appendLine(file.newBuf, rawLine.substring(1))
+                    rawLine.startsWith(" ") -> {
+                        val content = rawLine.substring(1)
+                        appendLine(file.oldBuf, content)
+                        appendLine(file.newBuf, content)
                     }
                 }
             }
-            return oldLines.joinToString("\n") to newLines.joinToString("\n")
+            return files
         }
 
         private fun messageText(content: JsonElement?): String {

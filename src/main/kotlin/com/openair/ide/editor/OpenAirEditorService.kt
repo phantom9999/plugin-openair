@@ -76,7 +76,7 @@ class OpenAirEditorService(private val project: Project) {
         FileEditorManager.getInstance(project).openFile(newTaskFile, true)
     }
 
-    fun openSession(taskId: String, title: String? = null) {
+    fun openSession(taskId: String, title: String? = null, closeNewTask: Boolean = false) {
         val task = taskManager.getTask(taskId)
         val displayTitle = title?.takeIf { it.isNotBlank() } ?: task?.title ?: "Session"
         val providerId = task?.provider ?: "claude-acp"
@@ -88,6 +88,9 @@ class OpenAirEditorService(private val project: Project) {
         val fem = FileEditorManager.getInstance(project)
         fem.openFile(file, true)
         fem.updateFilePresentation(file)
+        if (closeNewTask && fem.isFileOpen(newTaskFile)) {
+            fem.closeFile(newTaskFile)
+        }
     }
 
     fun sendContextToAgent(snippet: String) {

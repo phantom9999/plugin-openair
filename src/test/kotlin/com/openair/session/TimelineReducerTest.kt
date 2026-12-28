@@ -117,4 +117,36 @@ class TimelineReducerTest {
         assertEquals("first prompt", removedText)
         assertEquals(0, r.snapshot().size)
     }
+
+    @Test
+    fun `does not emit phantom minus one for empty diff and falls back to rawInput`() {
+        val r = TimelineReducer()
+        r.apply(
+            JsonParser.parseString(
+                """{
+                    "sessionUpdate": "tool_call",
+                    "toolCallId": "tc-empty",
+                    "title": "Edit CMakeLists.txt",
+                    "kind": "edit",
+                    "status": "completed",
+                    "rawInput": {
+                        "file_path": "/repo/CMakeLists.txt",
+                        "old_string": "set(CMAKE_CXX_STANDARD 17)",
+                        "new_string": "set(CMAKE_CXX_STANDARD 14)"
+                    },
+                    "content": [{
+                        "type": "diff",
+                        "path": "/repo/CMakeLists.txt",
+                        "oldText": "",
+                        "newText": ""
+                    }]
+                }""",
+            ).asJsonObject,
+        )
+        val diff = r.snapshot().single().diffs!!.single()
+        assertEquals(1, diff.added)
+        assertEquals(1, diff.removed)
+        assertTrue(diff.patch!!.contains("-set(CMAKE_CXX_STANDARD 17)"))
+        assertTrue(diff.patch!!.contains("+set(CMAKE_CXX_STANDARD 14)"))
+    }
 }

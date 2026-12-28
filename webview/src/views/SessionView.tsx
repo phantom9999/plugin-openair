@@ -12,8 +12,15 @@ import { ChangesDrawer } from "../components/ChangesDrawer";
 import { ComposerInput, extractReferencedFiles } from "../components/ComposerInput";
 import { ConfigPickers } from "../components/ConfigPickers";
 import { ContextMeter } from "../components/ContextMeter";
+import {
+  formatDurationShort,
+  groupConversationRows,
+  summarizeProcess,
+  type IndexedEntry,
+} from "../components/conversationRows";
 import { ElicitationCard } from "../components/ElicitationCard";
 import { FindBar } from "../components/FindBar";
+import { Icon } from "../components/Icons";
 import { Markdown } from "../components/Markdown";
 import { PermissionCard } from "../components/PermissionCard";
 import { PlanCard } from "../components/PlanCard";
@@ -38,6 +45,15 @@ function statusLabel(status: AgentTask["status"]): string {
     case "archived":
       return "已归档";
   }
+}
+
+function isIgnoredWarning(entry: AgentEntry): boolean {
+  if (entry.type !== "notice" && !(entry.type === "error" && entry.warning)) return false;
+  const text = `${entry.title ?? ""}\n${entry.description ?? ""}\n${entry.message ?? ""}`;
+  return (
+    text.includes("auto-mode-classifier-billing") ||
+    text.includes("no longer charge for classifier requests")
+  );
 }
 
 function entrySearchText(entry: AgentEntry): string {
@@ -126,8 +142,10 @@ const EntryRow = memo(function EntryRow({
                 type="button"
                 className="oa-action-link"
                 onClick={() => onRollback(idx)}
+                title="编辑并回滚到此处"
               >
-                编辑并回滚
+                <Icon name="undo" size={12} />
+                <span>编辑并回滚</span>
               </button>
             </div>
           )}
@@ -139,16 +157,18 @@ const EntryRow = memo(function EntryRow({
       break;
     case "agent":
       content = (
-        <div className="oa-agent-card">
+        <div className="oa-agent-message">
           <Markdown text={entry.text ?? ""} />
           {!busy && (
             <div className="oa-msg-actions">
               <button type="button" className="oa-action-link" onClick={copyMarkdown}>
-                {copied ? "已复制" : "复制 Markdown"}
+                <Icon name={copied ? "check" : "copy"} size={12} />
+                <span>{copied ? "已复制" : "复制"}</span>
               </button>
               {!readOnly && (
                 <button type="button" className="oa-action-link" onClick={() => onFork(idx)}>
-                  从此处创建分支
+                  <Icon name="branch" size={12} />
+                  <span>创建分支</span>
                 </button>
               )}
             </div>
@@ -197,6 +217,109 @@ const EntryRow = memo(function EntryRow({
     >
       {content}
     </div>
+  );
+});
+
+function buildProcessSummary(items: IndexedEntry[]): { label: string; failed: number; took: string | null; running: boolean; currentLabel: string | null } {
+  const s = summarizeProcess(items);
+  const parts: string[] = [];
+  if (s.thoughts > 0) parts.push("已思考");
+  if (s.reads > 0) parts.push(`读取 ${s.reads}`);
+  if (s.searches > 0) parts.push(`搜索 ${s.searches}`);
+  if (s.edits > 0) parts.push(`编辑 ${s.edits}`);
+  if (s.execs > 0) parts.push(`命令 ${s.execs}`);
+  if (s.fetches > 0) parts.push(`抓取 ${s.fetches}`);
+  if (s.plans > 0) parts.push("计划");
+  if (s.otherTools > 0) parts.push(`工具 ${s.otherTools}`);
+  return {
+    label: parts.join(" · ") || `${items.length} 个步骤`,
+    failed: s.failed,
+    took: formatDurationShort(s.totalMs),
+    running: s.running,
+    currentLabel: s.currentLabel,
+  };
+}
+
+const ProcessGroup = memo(function ProcessGroup({
+  taskId,
+  items,
+  lastEntryIdx,
+  busy,
+  readOnly,
+  hasActiveMatch,
+  matchedSet,
+  activeMatchEntry,
+  onOpenSubagent,
+  onFork,
+  onRollback,
+}: {
+  taskId: string;
+  items: IndexedEntry[];
+  lastEntryIdx: number;
+  busy: boolean;
+  readOnly: boolean;
+  hasActiveMatch: boolean;
+  matchedSet: Set<number>;
+  activeMatchEntry: number;
+  onOpenSubagent: (id: string, title: string) => void;
+  onFork: (idx: number) => void;
+  onRollback: (idx: number) => void;
+}) {
+  const summary = useMemo(() => buildProcessSummary(items), [items]);
+  const [manualOpen, setManualOpen] = useState<boolean | null>(null);
+  const isLive = busy && (summary.running || items[items.length - 1]?.index === lastEntryIdx);
+  const isOpen = hasActiveMatch || (manualOpen ?? isLive);
+
+  return (
+    <details
+      className={`oa-process-group ${isLive ? "oa-process-live" : ""}`}
+      open={isOpen}
+      onToggle={(e) => {
+        const next = (e.currentTarget as HTMLDetailsElement).open;
+        if (!hasActiveMatch && next !== isOpen) {
+          setManualOpen(next);
+        }
+      }}
+    >
+      <summary className="oa-process-summary">
+        <Icon name="chevron-right" size={12} className="oa-chevron" />
+        {isLive && <span className="oa-spinner oa-spinner-sm" />}
+        <span className={`oa-process-label ${isLive ? "oa-shimmer" : ""}`}>
+          {isLive && summary.currentLabel ? summary.currentLabel : summary.label}
+        </span>
+        {summary.failed > 0 && (
+          <span className="oa-process-failed">{summary.failed} 失败</span>
+        )}
+        {!isLive && summary.took && (
+          <span className="oa-tool-meta oa-process-time">{summary.took}</span>
+        )}
+      </summary>
+      <div className="oa-process-body">
+        {items.map(({ index, entry }) => {
+          const matchClass =
+            index === activeMatchEntry
+              ? "oa-entry-match-active"
+              : matchedSet.has(index)
+                ? "oa-entry-match"
+                : undefined;
+          return (
+            <EntryRow
+              key={entry.id ?? entry.permissionId ?? entry.elicitationId ?? entry.subagentId ?? index}
+              taskId={taskId}
+              entry={entry}
+              idx={index}
+              isLast={index === lastEntryIdx}
+              busy={busy}
+              readOnly={readOnly}
+              matchClass={matchClass}
+              onOpenSubagent={onOpenSubagent}
+              onFork={onFork}
+              onRollback={onRollback}
+            />
+          );
+        })}
+      </div>
+    </details>
   );
 });
 
@@ -308,7 +431,10 @@ export function SessionView({
       .catch((err) => setApplyStatus(`应用失败：${err.message}`));
   };
 
-  const visibleEntries = activeSubagent ? subagentEntries : entries;
+  const visibleEntries = useMemo(
+    () => (activeSubagent ? subagentEntries : entries).filter((e) => !isIgnoredWarning(e)),
+    [activeSubagent, subagentEntries, entries],
+  );
 
   const matchedIndices = useMemo(() => {
     const q = findQuery.trim().toLowerCase();
@@ -319,6 +445,13 @@ export function SessionView({
     });
     return out;
   }, [visibleEntries, findQuery]);
+
+  const matchedSet = useMemo(() => new Set(matchedIndices), [matchedIndices]);
+
+  const rows = useMemo(
+    () => groupConversationRows(visibleEntries, true),
+    [visibleEntries],
+  );
 
   const activeMatchEntry = matchedIndices.length > 0
     ? matchedIndices[findIdx % matchedIndices.length]
@@ -423,7 +556,8 @@ export function SessionView({
             className={`oa-btn ${showChanges ? "oa-btn-primary" : ""}`}
             onClick={() => setShowChanges((v) => !v)}
           >
-            更改{changes.length > 0 ? ` (${changes.length})` : ""}
+            <Icon name="diff" size={13} />
+            <span>更改{changes.length > 0 ? ` (${changes.length})` : ""}</span>
           </button>
           <span className="oa-badge">{init.projectName}</span>
           <button
@@ -431,7 +565,8 @@ export function SessionView({
             className="oa-btn"
             onClick={() => sendToHost({ type: "openNewTask" })}
           >
-            + New Task
+            <Icon name="plus" size={13} />
+            <span>New Task</span>
           </button>
         </div>
       </header>
@@ -443,7 +578,8 @@ export function SessionView({
             className="oa-btn oa-btn-ghost"
             onClick={() => setActiveSubagent(null)}
           >
-            ← 返回主会话
+            <Icon name="arrow-left" size={13} />
+            <span>返回主会话</span>
           </button>
           <span className="oa-header-title">Subagent · {activeSubagent.title}</span>
         </div>
@@ -478,11 +614,31 @@ export function SessionView({
       <div className="oa-session-body">
         <main className="oa-stream" ref={streamRef} onScroll={handleScroll}>
           <div className={`oa-stream-inner ${findOpen ? "oa-finding" : ""}`}>
-            {visibleEntries.map((entry, idx) => {
+            {rows.map((row) => {
+              if (row.kind === "process") {
+                const hasMatch = row.entries.some((it) => matchedSet.has(it.index));
+                return (
+                  <ProcessGroup
+                    key={`proc-${row.index}`}
+                    taskId={task.id}
+                    items={row.entries}
+                    lastEntryIdx={lastEntryIdx}
+                    busy={busy}
+                    readOnly={Boolean(activeSubagent)}
+                    hasActiveMatch={hasMatch}
+                    matchedSet={matchedSet}
+                    activeMatchEntry={activeMatchEntry}
+                    onOpenSubagent={handleOpenSubagent}
+                    onFork={handleFork}
+                    onRollback={handleRollback}
+                  />
+                );
+              }
+              const { index: idx, entry } = row;
               const matchClass =
                 idx === activeMatchEntry
                   ? "oa-entry-match-active"
-                  : matchedIndices.includes(idx)
+                  : matchedSet.has(idx)
                     ? "oa-entry-match"
                     : undefined;
               return (
@@ -516,8 +672,8 @@ export function SessionView({
 
             {busy && !activeSubagent && (
               <div className="oa-working-row">
-                <span className="oa-spinner" />
-                <span>
+                <span className="oa-spinner oa-spinner-sm" />
+                <span className="oa-shimmer">
                   {task.status === "starting"
                     ? "正在启动 Agent 会话…"
                     : task.status === "needsInput"
@@ -541,7 +697,8 @@ export function SessionView({
 
       {!stickToBottom && (
         <button type="button" className="oa-scroll-btn" onClick={scrollToBottom}>
-          ↓ 回到底部
+          <Icon name="arrow-down" size={13} />
+          <span>回到底部</span>
         </button>
       )}
 
@@ -585,45 +742,47 @@ export function SessionView({
             images={images}
             onImagesChange={setImages}
             commands={task.commands}
-            rows={2}
+            rows={1}
             disabled={task.status === "archived"}
             canAttachImages={canAttachImages}
             placeholder={
               busy
-                ? "Agent 正在工作，输入后将加入队列（@ 引用文件，/ 命令）…"
-                : "继续提问或给出指令（@ 引用文件，/ 命令，Cmd+F 查找）…"
+                ? "继续输入将加入队列…"
+                : "回复智能体"
             }
             onSubmit={handleSend}
             toolbarLeft={
-              <>
-                <ConfigPickers
-                  options={task.config}
-                  disabled={task.status === "archived"}
-                  onChange={(optionId, value) =>
-                    sendToHost({ type: "setTaskConfig", taskId: task.id, optionId, value })
-                  }
-                />
-                <ContextMeter usage={task.usage} />
-              </>
+              <ConfigPickers
+                options={task.config}
+                disabled={task.status === "archived"}
+                onChange={(optionId, value) =>
+                  sendToHost({ type: "setTaskConfig", taskId: task.id, optionId, value })
+                }
+              />
             }
             toolbarRight={
               <>
+                <ContextMeter usage={task.usage} />
                 {busy && (
                   <button
                     type="button"
-                    className="oa-btn"
+                    className="oa-send-btn oa-stop-btn"
+                    aria-label="停止"
+                    title="停止当前回合"
                     onClick={() => sendToHost({ type: "stopTurn", taskId: task.id })}
                   >
-                    停止
+                    <Icon name="stop" size={11} />
                   </button>
                 )}
                 <button
                   type="button"
-                  className="oa-btn oa-btn-primary"
+                  className="oa-send-btn"
+                  aria-label={busy ? "排队发送" : "发送"}
+                  title={busy ? "排队发送 (Enter)" : "发送 (Enter)"}
                   disabled={(!draft.trim() && images.length === 0) || task.status === "archived"}
                   onClick={handleSend}
                 >
-                  {busy ? "排队发送" : "发送"}
+                  <Icon name="arrow-up" size={14} />
                 </button>
               </>
             }

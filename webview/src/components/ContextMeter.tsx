@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { AgentUsage } from "../bridge/types";
 
 function formatTokens(n: number): string {
@@ -9,57 +9,75 @@ function formatTokens(n: number): string {
 
 export function ContextMeter({ usage }: { usage?: AgentUsage | null }) {
   const [open, setOpen] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
   if (!usage || usage.size <= 0) return null;
 
   const pct = Math.min(100, Math.round((usage.used / usage.size) * 100));
-  const r = 7;
+  const r = 6;
   const c = 2 * Math.PI * r;
   const offset = c * (1 - pct / 100);
-  const color = pct >= 90 ? "#e05252" : pct >= 75 ? "#d29922" : "var(--oa-accent)";
+  const color = pct >= 90 ? "var(--oa-red)" : pct >= 75 ? "var(--oa-amber)" : "var(--oa-accent)";
 
   return (
-    <div className="oa-meter-wrap">
+    <div ref={wrapRef} className="oa-meter-wrap">
       <button
         type="button"
         className="oa-meter-btn"
         title={`上下文窗口：${formatTokens(usage.used)} / ${formatTokens(usage.size)} (${pct}%)`}
         onClick={() => setOpen((v) => !v)}
       >
-        <svg width={18} height={18} viewBox="0 0 18 18">
+        <svg width={16} height={16} viewBox="0 0 16 16">
           <circle
-            cx={9}
-            cy={9}
+            cx={8}
+            cy={8}
             r={r}
             fill="none"
-            stroke="var(--oa-border)"
-            strokeWidth={2}
+            stroke="color-mix(in srgb, var(--oa-fg-muted) 30%, transparent)"
+            strokeWidth={1.75}
           />
           <circle
-            cx={9}
-            cy={9}
+            cx={8}
+            cy={8}
             r={r}
             fill="none"
             stroke={color}
-            strokeWidth={2}
+            strokeWidth={1.75}
             strokeDasharray={c}
             strokeDashoffset={offset}
             strokeLinecap="round"
-            transform="rotate(-90 9 9)"
+            transform="rotate(-90 8 8)"
           />
         </svg>
         <span className="oa-meter-pct">{pct}%</span>
       </button>
       {open && (
         <div className="oa-meter-popover">
-          <div>
-            <strong>上下文窗口</strong>
-          </div>
-          <div>
-            已用：{formatTokens(usage.used)} / {formatTokens(usage.size)} tokens ({pct}%)
+          <div className="oa-meter-title">上下文窗口</div>
+          <div className="oa-meter-row">
+            已用 {formatTokens(usage.used)} / {formatTokens(usage.size)} ({pct}%)
           </div>
           {usage.cost && (
-            <div>
-              花费：{usage.cost.amount.toFixed(4)} {usage.cost.currency}
+            <div className="oa-meter-row">
+              花费 {usage.cost.amount.toFixed(4)} {usage.cost.currency}
             </div>
           )}
         </div>
