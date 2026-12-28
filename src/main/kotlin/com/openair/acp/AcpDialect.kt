@@ -24,6 +24,9 @@ data class Negotiated(
     val supportsImage: Boolean
         get() = capabilities.obj("promptCapabilities")?.bool("image") == true
 
+    val supportsEmbeddedContext: Boolean
+        get() = capabilities.obj("promptCapabilities")?.bool("embeddedContext") == true
+
     val supportsFork: Boolean
         get() = hasSessionCapability("fork")
 

@@ -1,6 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
-import { requestHost, sendToHost } from "../bridge/client";
-import type { AgentConfigChoice, InitPayload, ProviderSnapshot } from "../bridge/types";
+import { onHostMessage, requestHost, sendToHost } from "../bridge/client";
+import type {
+  AgentConfigChoice,
+  AgentImage,
+  InitPayload,
+  ProviderSnapshot,
+} from "../bridge/types";
+import { ComposerInput, extractReferencedFiles } from "../components/ComposerInput";
 import { ConfigPickers } from "../components/ConfigPickers";
 
 export function HomeView({
@@ -14,6 +20,7 @@ export function HomeView({
     return providers.find((p) => p.installed)?.id ?? providers[0]?.id ?? "claude-acp";
   });
   const [prompt, setPrompt] = useState("");
+  const [images, setImages] = useState<AgentImage[]>([]);
   const [choicesByProvider, setChoicesByProvider] = useState<Record<string, Record<string, string>>>({});
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -38,6 +45,24 @@ export function HomeView({
     }));
   }, [selected, choicesByProvider]);
 
+  useEffect(() => {
+    return onHostMessage((msg) => {
+      if (msg.type !== "cycleThoughtLevel" || !selected) return;
+      const opt = effectiveConfig.find((o) => o.category === "thought_level" && o.values.length > 1);
+      if (!opt) return;
+      const idx = opt.values.findIndex((v) => v.value === opt.current);
+      const next = opt.values[(idx + 1) % opt.values.length]?.value;
+      if (!next) return;
+      setChoicesByProvider((prev) => ({
+        ...prev,
+        [selected.id]: {
+          ...(prev[selected.id] ?? {}),
+          [opt.id]: next,
+        },
+      }));
+    });
+  }, [effectiveConfig, selected]);
+
   const handleOptionChange = (optionId: string, value: string) => {
     if (!selected) return;
     setChoicesByProvider((prev) => ({
@@ -51,12 +76,13 @@ export function HomeView({
 
   const handleStart = async () => {
     const trimmed = prompt.trim();
-    if (!trimmed || !selected || submitting) return;
+    if ((!trimmed && images.length === 0) || !selected || submitting) return;
     setSubmitting(true);
     setError(null);
     const configChoices: AgentConfigChoice[] = Object.entries(
       choicesByProvider[selected.id] ?? {},
     ).map(([id, value]) => ({ id, value }));
+    const files = extractReferencedFiles(trimmed);
     try {
       await requestHost((id) => ({
         type: "createTask",
@@ -64,8 +90,11 @@ export function HomeView({
         providerId: selected.id,
         text: trimmed,
         config: configChoices,
+        files,
+        images,
       }));
       setPrompt("");
+      setImages([]);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -76,12 +105,21 @@ export function HomeView({
   return (
     <div className="oa-home">
       <div className="oa-home-inner">
-        <div>
-          <h1 className="oa-home-title">新建任务</h1>
-          <p className="oa-home-sub">
-            项目：<strong>{init.projectName}</strong>
-            {init.projectPath ? ` · ${init.projectPath}` : ""}
-          </p>
+        <div className="oa-home-head">
+          <div>
+            <h1 className="oa-home-title">新建任务</h1>
+            <p className="oa-home-sub">
+              项目：<strong>{init.projectName}</strong>
+              {init.projectPath ? ` · ${init.projectPath}` : ""}
+            </p>
+          </div>
+          <button
+            type="button"
+            className="oa-btn"
+            onClick={() => sendToHost({ type: "openSettings" })}
+          >
+            设置…
+          </button>
         </div>
 
         <div className="oa-harness-grid" role="radiogroup" aria-label="选择 Harness">
@@ -112,6 +150,7 @@ export function HomeView({
         {selected && !selected.installed && (
           <div className="oa-banner oa-banner-warn">
             未在 PATH 中找到 <code>{selected.command.split(" ")[0]}</code>。{selected.loginHint}
+            你可以在「设置…」中配置自定义可执行路径或一键打开登录终端。
           </div>
         )}
 
@@ -119,22 +158,18 @@ export function HomeView({
           <div className="oa-banner oa-banner-err">{selected.error}</div>
         )}
 
-        <div className="oa-composer">
-          <textarea
-            className="oa-textarea"
-            rows={4}
-            placeholder="描述你想让 Agent 完成的任务（Enter 发送，Shift+Enter 换行）…"
-            value={prompt}
-            onChange={(e) => setPrompt(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
-                e.preventDefault();
-                void handleStart();
-              }
-            }}
-          />
-          <div className="oa-composer-footer">
-            <div className="oa-composer-tools">
+        <ComposerInput
+          value={prompt}
+          onChange={setPrompt}
+          images={images}
+          onImagesChange={setImages}
+          commands={selected?.commands ?? []}
+          rows={4}
+          disabled={submitting}
+          placeholder="描述你想让 Agent 完成的任务（输入 @ 引用文件，/ 使用命令，粘贴添加图片）…"
+          onSubmit={() => void handleStart()}
+          toolbarLeft={
+            <>
               <ConfigPickers
                 options={effectiveConfig}
                 disabled={submitting}
@@ -152,17 +187,19 @@ export function HomeView({
                   {selected.discovering ? "探测中…" : "刷新模型"}
                 </button>
               )}
-            </div>
+            </>
+          }
+          toolbarRight={
             <button
               type="button"
               className="oa-btn oa-btn-primary"
-              disabled={!prompt.trim() || submitting || !selected?.installed}
+              disabled={(!prompt.trim() && images.length === 0) || submitting || !selected?.installed}
               onClick={() => void handleStart()}
             >
               {submitting ? "启动中…" : "开始任务"}
             </button>
-          </div>
-        </div>
+          }
+        />
 
         {error && <div className="oa-banner oa-banner-err">{error}</div>}
       </div>

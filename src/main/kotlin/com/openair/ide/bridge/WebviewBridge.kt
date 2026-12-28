@@ -5,14 +5,19 @@ import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
+import com.intellij.openapi.options.ShowSettingsUtil
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.ui.jcef.JBCefBrowser
 import com.intellij.ui.jcef.JBCefBrowserBase
 import com.intellij.ui.jcef.JBCefJSQuery
+import com.openair.ide.context.ProjectFileSearchService
 import com.openair.ide.editor.OpenAirEditorService
 import com.openair.ide.editor.OpenAirVirtualFile
+import com.openair.ide.settings.OpenAirSettingsConfigurable
+import com.openair.session.AgentChange
 import com.openair.session.AgentEntry
+import com.openair.session.AgentPromptPayload
 import com.openair.session.AgentTask
 import com.openair.session.ProviderSnapshot
 import com.openair.session.TaskManager
@@ -30,6 +35,7 @@ class WebviewBridge(
 ) : Disposable {
     private val logger = Logger.getInstance(WebviewBridge::class.java)
     private val taskManager = project.service<TaskManager>()
+    private val fileSearch = project.service<ProjectFileSearchService>()
     private val jsQuery: JBCefJSQuery = JBCefJSQuery.create(browser as JBCefBrowserBase)
     private val webReady = AtomicBoolean(false)
     private val disposed = AtomicBoolean(false)
@@ -49,6 +55,12 @@ class WebviewBridge(
         override fun onEntriesUpdated(taskId: String, entries: List<AgentEntry>) {
             if (!file.isNewTask && file.taskId == taskId) {
                 sendJson(BridgeProtocol.encodeEntriesUpdated(taskId, entries))
+            }
+        }
+
+        override fun onChangesUpdated(taskId: String, changes: List<AgentChange>) {
+            if (!file.isNewTask && file.taskId == taskId) {
+                sendJson(BridgeProtocol.encodeChangesUpdated(taskId, changes))
             }
         }
     }
@@ -85,12 +97,25 @@ class WebviewBridge(
         taskManager.addListener(taskListener)
     }
 
+    fun pushInsertContext(snippet: String) {
+        sendJson(BridgeProtocol.encodeInsertContext(snippet))
+    }
+
+    fun pushFocusComposer() {
+        sendJson(BridgeProtocol.encodeFocusComposer())
+    }
+
+    fun pushCycleThoughtLevel() {
+        sendJson(BridgeProtocol.encodeCycleThoughtLevel())
+    }
+
     private fun handleWebMessage(msg: WebToHostMessage) {
         when (msg) {
             is WebToHostMessage.Ready -> {
                 webReady.set(true)
                 val currentTask = file.taskId?.let { taskManager.getTask(it) }
                 val currentEntries = file.taskId?.let { taskManager.getEntries(it) }
+                val currentChanges = file.taskId?.let { taskManager.getChanges(it) }
                 val init = InitPayload(
                     tabKind = if (file.isNewTask) "newTask" else "session",
                     taskId = file.taskId,
@@ -101,6 +126,7 @@ class WebviewBridge(
                     providers = taskManager.providerSnapshots(),
                     task = currentTask,
                     entries = currentEntries,
+                    changes = currentChanges,
                 )
                 sendJson(BridgeProtocol.encodeInit(init), immediate = true)
                 flushPending()
@@ -113,17 +139,27 @@ class WebviewBridge(
                 }
             }
 
-            is WebToHostMessage.RefreshProviders -> {
-                taskManager.refreshProviders()
-            }
+            is WebToHostMessage.RefreshProviders -> taskManager.refreshProviders()
 
-            is WebToHostMessage.DiscoverModels -> {
-                taskManager.discoverModels(msg.providerId, msg.force)
+            is WebToHostMessage.DiscoverModels -> taskManager.discoverModels(msg.providerId, msg.force)
+
+            is WebToHostMessage.SearchFiles -> {
+                try {
+                    val matches = fileSearch.searchFiles(msg.query)
+                    sendJson(BridgeProtocol.encodeResponse(msg.id, ok = true, result = matches))
+                } catch (e: Exception) {
+                    sendJson(BridgeProtocol.encodeResponse(msg.id, ok = false, error = e.message))
+                }
             }
 
             is WebToHostMessage.CreateTask -> {
                 try {
-                    val created = taskManager.createTask(msg.providerId, msg.text, msg.config)
+                    val payload = AgentPromptPayload(
+                        text = msg.text,
+                        files = msg.files,
+                        images = msg.images,
+                    )
+                    val created = taskManager.createTask(msg.providerId, payload, msg.config)
                     sendJson(BridgeProtocol.encodeResponse(msg.id, ok = true, result = mapOf("taskId" to created.id)))
                     ApplicationManager.getApplication().invokeLater {
                         if (!project.isDisposed) {
@@ -137,7 +173,12 @@ class WebviewBridge(
 
             is WebToHostMessage.SendMessage -> {
                 try {
-                    taskManager.sendMessage(msg.taskId, msg.text)
+                    val payload = AgentPromptPayload(
+                        text = msg.text,
+                        files = msg.files,
+                        images = msg.images,
+                    )
+                    taskManager.sendMessage(msg.taskId, payload)
                     sendJson(BridgeProtocol.encodeResponse(msg.id, ok = true, result = mapOf("ok" to true)))
                 } catch (e: Exception) {
                     sendJson(BridgeProtocol.encodeResponse(msg.id, ok = false, error = e.message))
@@ -159,6 +200,26 @@ class WebviewBridge(
                 taskManager.sendQueuedNow(msg.taskId, msg.queueId)
 
             is WebToHostMessage.OpenFile -> openFileInEditor(msg.path, msg.line)
+
+            is WebToHostMessage.OpenDiff -> taskManager.openChangeDiff(msg.taskId, msg.path)
+
+            is WebToHostMessage.RollbackFile -> {
+                try {
+                    val updated = taskManager.rollbackChange(msg.taskId, msg.path)
+                    sendJson(BridgeProtocol.encodeResponse(msg.id, ok = true, result = updated))
+                } catch (e: Exception) {
+                    sendJson(BridgeProtocol.encodeResponse(msg.id, ok = false, error = e.message))
+                }
+            }
+
+            is WebToHostMessage.OpenSettings -> {
+                ApplicationManager.getApplication().invokeLater {
+                    if (!project.isDisposed) {
+                        ShowSettingsUtil.getInstance()
+                            .showSettingsDialog(project, OpenAirSettingsConfigurable::class.java)
+                    }
+                }
+            }
 
             is WebToHostMessage.OpenNewTask -> {
                 ApplicationManager.getApplication().invokeLater {
@@ -183,11 +244,11 @@ class WebviewBridge(
         }
     }
 
-    private fun openFileInEditor(rawPath: String, line: Int?) {
-        val trimmed = rawPath.trim()
-        if (trimmed.isEmpty()) return
-        val target = File(trimmed).let { f ->
-            if (f.isAbsolute) f else File(project.basePath ?: "", trimmed)
+    private fun openFileInEditor(rawPath: String, explicitLine: Int?) {
+        val (cleanPath, line) = BridgeProtocol.parseFileTarget(rawPath, explicitLine)
+        if (cleanPath.isEmpty()) return
+        val target = File(cleanPath).let { f ->
+            if (f.isAbsolute) f else File(project.basePath ?: "", cleanPath)
         }
         ApplicationManager.getApplication().invokeLater {
             if (project.isDisposed) return@invokeLater

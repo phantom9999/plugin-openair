@@ -17,6 +17,9 @@ import com.openair.acp.ProviderRegistry
 import com.openair.acp.arr
 import com.openair.acp.obj
 import com.openair.acp.str
+import com.openair.settings.OpenAirSettings
+import com.openair.vcs.ChangeTracker
+import com.openair.vcs.NativeDiffOpener
 import java.nio.file.Path
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
@@ -32,6 +35,7 @@ interface TaskManagerListener {
     fun onTasksChanged() {}
     fun onTaskUpdated(task: AgentTask) {}
     fun onEntriesUpdated(taskId: String, entries: List<AgentEntry>) {}
+    fun onChangesUpdated(taskId: String, changes: List<AgentChange>) {}
     fun onTaskDeleted(taskId: String) {}
     fun onProvidersChanged(providers: List<ProviderSnapshot>) {}
 }
@@ -63,6 +67,7 @@ class TaskManager(private val project: Project) : Disposable {
     private class TaskHolder(
         @Volatile var task: AgentTask,
         val timeline: TimelineReducer,
+        val changeTracker: ChangeTracker = ChangeTracker(),
     ) {
         val lock = Any()
         @Volatile var live: LiveSession? = null
@@ -99,6 +104,43 @@ class TaskManager(private val project: Project) : Disposable {
         synchronized(h.lock) { h.timeline.snapshot() }
     }.orEmpty()
 
+    fun getChanges(taskId: String): List<AgentChange> {
+        val holder = tasks[taskId] ?: return emptyList()
+        val entries = synchronized(holder.lock) { holder.timeline.snapshot() }
+        return holder.changeTracker.listChanges(Path.of(holder.task.cwd), entries)
+    }
+
+    fun openChangeDiff(taskId: String, relativePath: String) {
+        val holder = tasks[taskId] ?: return
+        val cwd = Path.of(holder.task.cwd)
+        val snap = holder.changeTracker.getSnapshot(cwd, relativePath)
+        NativeDiffOpener.openDiff(project, cwd, relativePath, snap?.content)
+    }
+
+    fun rollbackChange(taskId: String, relativePath: String): List<AgentChange> {
+        val holder = tasks[taskId] ?: return emptyList()
+        val cwd = Path.of(holder.task.cwd)
+        val snap = holder.changeTracker.getSnapshot(cwd, relativePath) ?: return getChanges(taskId)
+        val ok = NativeDiffOpener.rollbackFile(cwd, relativePath, snap)
+        if (ok) {
+            holder.changeTracker.clearSnapshot(cwd, relativePath)
+        }
+        val updated = getChanges(taskId)
+        notifyChangesUpdated(taskId, updated)
+        return updated
+    }
+
+    fun cycleThoughtLevel(taskId: String): Boolean {
+        val holder = tasks[taskId] ?: return false
+        val opt = synchronized(holder.lock) {
+            holder.task.config.firstOrNull { it.category == "thought_level" && it.values.size > 1 }
+        } ?: return false
+        val idx = opt.values.indexOfFirst { it.value == opt.current }
+        val nextValue = opt.values[(idx + 1) % opt.values.size].value
+        setTaskConfig(taskId, opt.id, nextValue)
+        return true
+    }
+
     fun providerSnapshots(): List<ProviderSnapshot> = discovery.snapshots()
 
     fun discoverModels(providerId: String, force: Boolean = false) {
@@ -115,12 +157,18 @@ class TaskManager(private val project: Project) : Disposable {
         providerId: String,
         promptText: String,
         choices: List<AgentConfigChoice> = emptyList(),
+    ): AgentTask = createTask(providerId, AgentPromptPayload(text = promptText), choices)
+
+    fun createTask(
+        providerId: String,
+        payload: AgentPromptPayload,
+        choices: List<AgentConfigChoice> = emptyList(),
     ): AgentTask {
         val spec = ProviderRegistry.findSpec(providerId)
             ?: throw IllegalArgumentException("Unknown agent provider: $providerId")
         val now = System.currentTimeMillis()
         val id = "task-${UUID.randomUUID().toString().take(8)}"
-        val title = deriveTitle(promptText)
+        val title = deriveTitle(payload.text)
         val cachedConfig = discovery.cachedConfig(providerId)
         val appliedConfig = applyChoices(cachedConfig, choices)
         val selectedModel = appliedConfig.firstOrNull { it.category == "model" }?.current
@@ -141,7 +189,7 @@ class TaskManager(private val project: Project) : Disposable {
         val holder = TaskHolder(task, TimelineReducer())
         synchronized(holder.lock) {
             holder.pendingChoices.addAll(choices)
-            holder.timeline.pushUser(promptText)
+            holder.timeline.pushUser(payload.text, payload.files, payload.images)
         }
         tasks[id] = holder
         persistNow(holder)
@@ -150,14 +198,18 @@ class TaskManager(private val project: Project) : Disposable {
         notifyTaskUpdated(holder)
 
         workerExecutor.submit {
-            runTurn(holder, promptText)
+            runTurn(holder, payload)
         }
         return task
     }
 
-    fun sendMessage(taskId: String, text: String) {
-        val trimmed = text.trim()
-        if (trimmed.isEmpty()) return
+    fun sendMessage(taskId: String, text: String) =
+        sendMessage(taskId, AgentPromptPayload(text = text))
+
+    fun sendMessage(taskId: String, payload: AgentPromptPayload) {
+        val trimmed = payload.text.trim()
+        if (trimmed.isEmpty() && payload.files.isEmpty() && payload.images.isEmpty()) return
+        val normalized = payload.copy(text = trimmed)
         val holder = tasks[taskId] ?: return
         val shouldQueue: Boolean
         synchronized(holder.lock) {
@@ -170,7 +222,7 @@ class TaskManager(private val project: Project) : Disposable {
                 )
                 shouldQueue = true
             } else {
-                holder.timeline.pushUser(trimmed)
+                holder.timeline.pushUser(normalized.text, normalized.files, normalized.images)
                 holder.task = holder.task.copy(
                     status = AgentStatus.RUNNING,
                     error = null,
@@ -191,7 +243,7 @@ class TaskManager(private val project: Project) : Disposable {
         notifyTaskUpdated(holder)
         notifyTasksChanged()
         workerExecutor.submit {
-            runTurn(holder, trimmed)
+            runTurn(holder, normalized)
         }
     }
 
@@ -392,7 +444,7 @@ class TaskManager(private val project: Project) : Disposable {
         }
     }
 
-    private fun runTurn(holder: TaskHolder, promptText: String) {
+    private fun runTurn(holder: TaskHolder, payload: AgentPromptPayload) {
         holder.cancelRequested = false
         try {
             val live = ensureLiveSession(holder)
@@ -409,7 +461,7 @@ class TaskManager(private val project: Project) : Disposable {
             notifyTaskUpdated(holder)
             notifyTasksChanged()
 
-            live.client.prompt(live.remoteSessionId, promptText).get()
+            live.client.prompt(live.remoteSessionId, payload, Path.of(holder.task.cwd)).get()
 
             synchronized(holder.lock) {
                 holder.timeline.markLastUserDone()
@@ -446,6 +498,7 @@ class TaskManager(private val project: Project) : Disposable {
             persistNow(holder)
             notifyTaskUpdated(holder)
             notifyTasksChanged()
+            notifyChangesUpdated(holder.task.id, getChanges(holder.task.id))
             runCatching { VirtualFileManager.getInstance().asyncRefresh() }
 
             if (!disposed.get()) {
@@ -466,7 +519,7 @@ class TaskManager(private val project: Project) : Disposable {
                 if (next != null) {
                     notifyEntries(holder)
                     notifyTaskUpdated(holder)
-                    workerExecutor.submit { runTurn(holder, next.text) }
+                    workerExecutor.submit { runTurn(holder, AgentPromptPayload(text = next.text)) }
                 } else {
                     scheduleIdleRelease(holder)
                 }
@@ -523,6 +576,7 @@ class TaskManager(private val project: Project) : Disposable {
                     images = client.negotiated.supportsImage,
                     fork = client.negotiated.supportsFork,
                     loadSession = client.negotiated.loadSession,
+                    embeddedContext = client.negotiated.supportsEmbeddedContext,
                 ),
                 updatedMs = System.currentTimeMillis(),
             )
@@ -609,12 +663,34 @@ class TaskManager(private val project: Project) : Disposable {
             }
 
             else -> {
+                // Capture pre-edit snapshots before the tool mutates files on disk.
+                val updateKind = update.str("sessionUpdate")
+                if (updateKind == "tool_call" || updateKind == "tool_call_update") {
+                    val toolKind = update.str("kind")
+                    val cwd = Path.of(holder.task.cwd)
+                    if (toolKind in listOf("edit", "delete", "move")) {
+                        update.arr("locations")?.forEach { el ->
+                            el.takeIf(JsonElement::isJsonObject)?.asJsonObject?.str("path")?.let {
+                                holder.changeTracker.recordBeforeIfAbsent(cwd, it)
+                            }
+                        }
+                    }
+                    update.arr("content")?.forEach { el ->
+                        val item = el.takeIf(JsonElement::isJsonObject)?.asJsonObject ?: return@forEach
+                        if (item.str("type") == "diff") {
+                            item.str("path")?.let { holder.changeTracker.recordBeforeIfAbsent(cwd, it) }
+                        }
+                    }
+                }
                 val changed = synchronized(holder.lock) {
                     holder.timeline.apply(update)
                 }
                 if (changed) {
                     scheduleFlush(holder)
                     scheduleSave(holder)
+                    if (updateKind == "tool_call_update" && update.str("status") == "completed") {
+                        notifyChangesUpdated(holder.task.id, getChanges(holder.task.id))
+                    }
                 }
             }
         }
@@ -635,6 +711,26 @@ class TaskManager(private val project: Project) : Disposable {
                 kind = o.str("kind") ?: "allow_once",
             )
         }.orEmpty()
+
+        // Auto-approve when default approval mode is configured as bypass.
+        val autoBypass = OpenAirSettings.instanceOrNull()?.state?.defaultApprovalMode == OpenAirSettings.APPROVAL_BYPASS
+        if (autoBypass) {
+            val allowOption = options.firstOrNull { it.kind.startsWith("allow") }
+            if (allowOption != null) {
+                synchronized(holder.lock) {
+                    holder.timeline.pushPermission(id, title, command, options)
+                    holder.timeline.resolvePermission(id, "Auto-approved (${allowOption.name})")
+                }
+                scheduleFlush(holder)
+                scheduleSave(holder)
+                return JsonObject().apply {
+                    add("outcome", JsonObject().apply {
+                        addProperty("outcome", "selected")
+                        addProperty("optionId", allowOption.id)
+                    })
+                }
+            }
+        }
 
         val future = CompletableFuture<JsonObject>()
         holder.pendingPermissions[id] = PendingPermission(future, options)
@@ -726,6 +822,8 @@ class TaskManager(private val project: Project) : Disposable {
     }
 
     private fun scheduleIdleRelease(holder: TaskHolder) {
+        val minutes = OpenAirSettings.instanceOrNull()?.state?.idleReleaseMinutes?.toLong() ?: IDLE_RELEASE_MINUTES
+        if (minutes <= 0L) return
         synchronized(holder.lock) {
             cancelIdleTimer(holder)
             val live = holder.live ?: return
@@ -734,7 +832,7 @@ class TaskManager(private val project: Project) : Disposable {
                 if (!holder.task.status.isBusy()) {
                     releaseLive(holder)
                 }
-            }, IDLE_RELEASE_MINUTES, TimeUnit.MINUTES)
+            }, minutes, TimeUnit.MINUTES)
         }
     }
 
@@ -771,6 +869,10 @@ class TaskManager(private val project: Project) : Disposable {
     private fun notifyEntries(holder: TaskHolder) {
         val snap = synchronized(holder.lock) { holder.timeline.snapshot() }
         listeners.forEach { it.onEntriesUpdated(holder.task.id, snap) }
+    }
+
+    private fun notifyChangesUpdated(taskId: String, changes: List<AgentChange>) {
+        listeners.forEach { it.onChangesUpdated(taskId, changes) }
     }
 
     private fun notifyProvidersChanged() {

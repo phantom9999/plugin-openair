@@ -2,9 +2,7 @@
     <id>com.openair.plugin</id>
     <name>OpenAir</name>
     <vendor>OpenAir</vendor>
-    <description><![CDATA[
-        Modern Chat UI and multi-session management for coding agents (Claude Code, Codex, AGY) over ACP in CLion.
-    ]]></description>
+    <description><![CDATA[Modern Chat UI and multi-session management for coding agents (Claude Code, Codex, AGY) over ACP in CLion.]]></description>
 
     <depends>com.intellij.modules.platform</depends>
     <depends>com.intellij.modules.jcef</depends>
@@ -17,6 +15,11 @@
 
         <fileEditorProvider implementation="com.openair.ide.editor.OpenAirFileEditorProvider"/>
         <editorTabTitleProvider implementation="com.openair.ide.editor.OpenAirTabTitleProvider"/>
+
+        <applicationConfigurable parentId="tools"
+                                 instance="com.openair.ide.settings.OpenAirSettingsConfigurable"
+                                 id="com.openair.settings"
+                                 displayName="OpenAir"/>
     </extensions>
 
     <actions>
@@ -28,6 +31,30 @@
             <keyboard-shortcut keymap="$default" first-keystroke="control alt shift I"/>
             <keyboard-shortcut keymap="Mac OS X 10.5+" first-keystroke="meta shift I"/>
             <add-to-group group-id="ToolsMenu" anchor="last"/>
+        </action>
+
+        <action id="OpenAir.SendToAgent"
+                class="com.openair.ide.actions.SendToAgentAction"
+                text="Send to OpenAir Agent"
+                description="Add the selected file or code range to the active OpenAir prompt"
+                icon="AllIcons.Toolwindows.ToolWindowMessages">
+            <add-to-group group-id="EditorPopupMenu" anchor="first"/>
+            <add-to-group group-id="ProjectViewPopupMenu" anchor="first"/>
+        </action>
+
+        <action id="OpenAir.FocusComposer"
+                class="com.openair.ide.actions.FocusComposerAction"
+                text="Focus OpenAir Composer"
+                description="Move keyboard focus back to the OpenAir prompt input">
+            <keyboard-shortcut keymap="$default" first-keystroke="control L"/>
+            <keyboard-shortcut keymap="Mac OS X 10.5+" first-keystroke="meta L"/>
+        </action>
+
+        <action id="OpenAir.CycleThoughtLevel"
+                class="com.openair.ide.actions.CycleThoughtLevelAction"
+                text="Cycle OpenAir Thought Level"
+                description="Cycle through the available thinking effort levels in the active OpenAir tab">
+            <keyboard-shortcut keymap="$default" first-keystroke="alt T"/>
         </action>
     </actions>
 </idea-plugin>

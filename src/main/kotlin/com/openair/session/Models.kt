@@ -65,6 +65,27 @@ data class AgentCapabilities(
     val images: Boolean = false,
     val fork: Boolean = false,
     val loadSession: Boolean = false,
+    val embeddedContext: Boolean = false,
+)
+
+data class AgentImage(
+    val mimeType: String,
+    val data: String,
+    val name: String? = null,
+)
+
+data class AgentPromptPayload(
+    val text: String,
+    val files: List<String> = emptyList(),
+    val images: List<AgentImage> = emptyList(),
+)
+
+data class AgentChange(
+    val path: String,
+    val status: String,
+    val added: Int,
+    val removed: Int,
+    val canRollback: Boolean,
 )
 
 data class AgentQueued(
@@ -104,6 +125,8 @@ data class AgentPermissionOption(
 data class AgentEntry(
     val type: String,
     val text: String? = null,
+    val attachments: List<String>? = null,
+    val images: List<AgentImage>? = null,
     val sentMs: Long? = null,
     val doneMs: Long? = null,
     // thought
@@ -132,9 +155,16 @@ data class AgentEntry(
     val warning: Boolean? = null,
 ) {
     companion object {
-        fun user(text: String, sentMs: Long = System.currentTimeMillis()) = AgentEntry(
+        fun user(
+            text: String,
+            sentMs: Long = System.currentTimeMillis(),
+            attachments: List<String>? = null,
+            images: List<AgentImage>? = null,
+        ) = AgentEntry(
             type = "user",
             text = text,
+            attachments = attachments?.takeIf { it.isNotEmpty() },
+            images = images?.takeIf { it.isNotEmpty() },
             sentMs = sentMs,
         )
 

@@ -70,6 +70,26 @@ export interface AgentCapabilities {
   images: boolean;
   fork: boolean;
   loadSession: boolean;
+  embeddedContext?: boolean;
+}
+
+export interface AgentImage {
+  mimeType: string;
+  data: string;
+  name?: string | null;
+}
+
+export interface AgentChange {
+  path: string;
+  status: "added" | "modified" | "deleted" | string;
+  added: number;
+  removed: number;
+  canRollback: boolean;
+}
+
+export interface ProjectFileMatch {
+  path: string;
+  name: string;
 }
 
 export interface AgentQueued {
@@ -100,6 +120,8 @@ export interface AgentPermissionOption {
 export interface AgentEntry {
   type: "user" | "agent" | "thought" | "tool" | "plan" | "permission" | "notice" | "error";
   text?: string | null;
+  attachments?: string[] | null;
+  images?: AgentImage[] | null;
   sentMs?: number | null;
   doneMs?: number | null;
   startedMs?: number | null;
@@ -167,20 +189,40 @@ export interface InitPayload {
   providers: ProviderSnapshot[];
   task?: AgentTask | null;
   entries?: AgentEntry[] | null;
+  changes?: AgentChange[] | null;
 }
 
 export type WebToHostMessage =
   | { type: "ready" }
   | { type: "refreshProviders" }
   | { type: "discoverModels"; providerId: string; force: boolean }
-  | { type: "createTask"; id: string; providerId: string; text: string; config: AgentConfigChoice[] }
-  | { type: "sendMessage"; id: string; taskId: string; text: string }
+  | { type: "searchFiles"; id: string; query: string }
+  | {
+      type: "createTask";
+      id: string;
+      providerId: string;
+      text: string;
+      config: AgentConfigChoice[];
+      files?: string[];
+      images?: AgentImage[];
+    }
+  | {
+      type: "sendMessage";
+      id: string;
+      taskId: string;
+      text: string;
+      files?: string[];
+      images?: AgentImage[];
+    }
   | { type: "stopTurn"; taskId: string }
   | { type: "answerPermission"; taskId: string; permissionId: number; optionId: string | null }
   | { type: "setTaskConfig"; taskId: string; optionId: string; value: string }
   | { type: "removeQueued"; taskId: string; queueId: string }
   | { type: "sendQueuedNow"; taskId: string; queueId: string }
   | { type: "openFile"; path: string; line?: number | null }
+  | { type: "openDiff"; taskId: string; path: string }
+  | { type: "rollbackFile"; id: string; taskId: string; path: string }
+  | { type: "openSettings" }
   | { type: "openNewTask" }
   | { type: "openSession"; taskId: string };
 
@@ -190,6 +232,10 @@ export type HostToWebMessage =
   | { type: "providers"; payload: ProviderSnapshot[] }
   | { type: "taskUpdated"; payload: AgentTask }
   | { type: "entriesUpdated"; payload: { taskId: string; entries: AgentEntry[] } }
+  | { type: "changesUpdated"; payload: { taskId: string; changes: AgentChange[] } }
+  | { type: "insertContext"; payload: { snippet: string } }
+  | { type: "focusComposer" }
+  | { type: "cycleThoughtLevel" }
   | { type: "response"; id: string; ok: boolean; result?: unknown; error?: string };
 
 declare global {

@@ -4,8 +4,10 @@ import com.google.gson.Gson
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.openair.session.AgentChange
 import com.openair.session.AgentConfigChoice
 import com.openair.session.AgentEntry
+import com.openair.session.AgentImage
 import com.openair.session.AgentTask
 import com.openair.session.ProviderSnapshot
 import java.awt.Color
@@ -51,25 +53,38 @@ data class InitPayload(
     val providers: List<ProviderSnapshot>,
     val task: AgentTask? = null,
     val entries: List<AgentEntry>? = null,
+    val changes: List<AgentChange>? = null,
 )
 
 sealed interface WebToHostMessage {
     data object Ready : WebToHostMessage
     data object RefreshProviders : WebToHostMessage
     data class DiscoverModels(val providerId: String, val force: Boolean) : WebToHostMessage
+    data class SearchFiles(val id: String, val query: String) : WebToHostMessage
     data class CreateTask(
         val id: String,
         val providerId: String,
         val text: String,
         val config: List<AgentConfigChoice>,
+        val files: List<String> = emptyList(),
+        val images: List<AgentImage> = emptyList(),
     ) : WebToHostMessage
-    data class SendMessage(val id: String, val taskId: String, val text: String) : WebToHostMessage
+    data class SendMessage(
+        val id: String,
+        val taskId: String,
+        val text: String,
+        val files: List<String> = emptyList(),
+        val images: List<AgentImage> = emptyList(),
+    ) : WebToHostMessage
     data class StopTurn(val taskId: String) : WebToHostMessage
     data class AnswerPermission(val taskId: String, val permissionId: Int, val optionId: String?) : WebToHostMessage
     data class SetTaskConfig(val taskId: String, val optionId: String, val value: String) : WebToHostMessage
     data class RemoveQueued(val taskId: String, val queueId: String) : WebToHostMessage
     data class SendQueuedNow(val taskId: String, val queueId: String) : WebToHostMessage
     data class OpenFile(val path: String, val line: Int?) : WebToHostMessage
+    data class OpenDiff(val taskId: String, val path: String) : WebToHostMessage
+    data class RollbackFile(val id: String, val taskId: String, val path: String) : WebToHostMessage
+    data object OpenSettings : WebToHostMessage
     data object OpenNewTask : WebToHostMessage
     data class OpenSession(val taskId: String) : WebToHostMessage
     data class Unknown(val type: String) : WebToHostMessage
@@ -88,6 +103,10 @@ object BridgeProtocol {
                 providerId = obj.get("providerId")?.asString ?: "",
                 force = obj.get("force")?.takeIf(JsonElement::isJsonPrimitive)?.asBoolean ?: false,
             )
+            "searchFiles" -> WebToHostMessage.SearchFiles(
+                id = obj.get("id")?.asString ?: "",
+                query = obj.get("query")?.asString ?: "",
+            )
             "createTask" -> {
                 val choices = obj.get("config")?.takeIf(JsonElement::isJsonArray)?.asJsonArray?.mapNotNull { el ->
                     val c = el.takeIf(JsonElement::isJsonObject)?.asJsonObject ?: return@mapNotNull null
@@ -100,12 +119,16 @@ object BridgeProtocol {
                     providerId = obj.get("providerId")?.asString ?: "claude-acp",
                     text = obj.get("text")?.asString ?: "",
                     config = choices,
+                    files = parseStringList(obj.get("files")),
+                    images = parseImages(obj.get("images")),
                 )
             }
             "sendMessage" -> WebToHostMessage.SendMessage(
                 id = obj.get("id")?.asString ?: "",
                 taskId = obj.get("taskId")?.asString ?: "",
                 text = obj.get("text")?.asString ?: "",
+                files = parseStringList(obj.get("files")),
+                images = parseImages(obj.get("images")),
             )
             "stopTurn" -> WebToHostMessage.StopTurn(
                 taskId = obj.get("taskId")?.asString ?: "",
@@ -132,6 +155,16 @@ object BridgeProtocol {
                 path = obj.get("path")?.asString ?: "",
                 line = obj.get("line")?.takeIf { !it.isJsonNull && it.isJsonPrimitive }?.asInt,
             )
+            "openDiff" -> WebToHostMessage.OpenDiff(
+                taskId = obj.get("taskId")?.asString ?: "",
+                path = obj.get("path")?.asString ?: "",
+            )
+            "rollbackFile" -> WebToHostMessage.RollbackFile(
+                id = obj.get("id")?.asString ?: "",
+                taskId = obj.get("taskId")?.asString ?: "",
+                path = obj.get("path")?.asString ?: "",
+            )
+            "openSettings" -> WebToHostMessage.OpenSettings
             "openNewTask" -> WebToHostMessage.OpenNewTask
             "openSession" -> WebToHostMessage.OpenSession(
                 taskId = obj.get("taskId")?.asString ?: "",
@@ -139,6 +172,39 @@ object BridgeProtocol {
             else -> WebToHostMessage.Unknown(type)
         }
     }
+
+    /**
+     * Parses `path`, `path:42`, or `path#L10-25` into `(cleanPath, 1-based line?)`.
+     */
+    fun parseFileTarget(rawPath: String, explicitLine: Int?): Pair<String, Int?> {
+        val trimmed = rawPath.trim().removePrefix("@")
+        if (explicitLine != null && explicitLine > 0) {
+            return trimmed.substringBefore('#').substringBeforeLast(':', trimmed) to explicitLine
+        }
+        val hashMatch = Regex("^(.+)#L(\\d+)(?:-\\d+)?$").find(trimmed)
+        if (hashMatch != null) {
+            return hashMatch.groupValues[1] to hashMatch.groupValues[2].toIntOrNull()
+        }
+        val colonMatch = Regex("^(.+):(\\d+)$").find(trimmed)
+        if (colonMatch != null) {
+            return colonMatch.groupValues[1] to colonMatch.groupValues[2].toIntOrNull()
+        }
+        return trimmed to null
+    }
+
+    private fun parseStringList(el: JsonElement?): List<String> =
+        el?.takeIf(JsonElement::isJsonArray)?.asJsonArray?.mapNotNull {
+            it.takeIf(JsonElement::isJsonPrimitive)?.asString?.trim()?.takeIf { s -> s.isNotEmpty() }
+        }.orEmpty()
+
+    private fun parseImages(el: JsonElement?): List<AgentImage> =
+        el?.takeIf(JsonElement::isJsonArray)?.asJsonArray?.mapNotNull { item ->
+            val obj = item.takeIf(JsonElement::isJsonObject)?.asJsonObject ?: return@mapNotNull null
+            val data = obj.get("data")?.asString ?: return@mapNotNull null
+            val mime = obj.get("mimeType")?.asString ?: "image/png"
+            val name = obj.get("name")?.takeIf { !it.isJsonNull }?.asString
+            AgentImage(mimeType = mime, data = data, name = name)
+        }.orEmpty()
 
     fun encodeInit(payload: InitPayload): String =
         gson.toJson(mapOf("type" to "init", "payload" to payload))
@@ -159,6 +225,23 @@ object BridgeProtocol {
                 "payload" to mapOf("taskId" to taskId, "entries" to entries),
             ),
         )
+
+    fun encodeChangesUpdated(taskId: String, changes: List<AgentChange>): String =
+        gson.toJson(
+            mapOf(
+                "type" to "changesUpdated",
+                "payload" to mapOf("taskId" to taskId, "changes" to changes),
+            ),
+        )
+
+    fun encodeInsertContext(snippet: String): String =
+        gson.toJson(mapOf("type" to "insertContext", "payload" to mapOf("snippet" to snippet)))
+
+    fun encodeFocusComposer(): String =
+        gson.toJson(mapOf("type" to "focusComposer"))
+
+    fun encodeCycleThoughtLevel(): String =
+        gson.toJson(mapOf("type" to "cycleThoughtLevel"))
 
     fun encodeResponse(id: String, ok: Boolean, result: Any? = null, error: String? = null): String {
         val map = linkedMapOf<String, Any?>(

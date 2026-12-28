@@ -3,6 +3,7 @@ package com.openair.acp
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import com.intellij.openapi.application.PathManager
+import com.openair.settings.OpenAirSettings
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -13,8 +14,10 @@ data class ProviderSpec(
     val args: List<String>,
     val env: Map<String, String> = emptyMap(),
     val loginHint: String,
+    val loginCommand: List<String> = emptyList(),
 ) {
     fun displayCommand(): String = (listOf(command) + args).joinToString(" ")
+    fun loginCommandString(): String = loginCommand.joinToString(" ")
 }
 
 private data class ProviderOverride(
@@ -26,7 +29,7 @@ private data class ProviderOverride(
 
 /**
  * Built-in ACP harness registry for Claude Code, Codex, and AGY.
- * Supports optional user overrides from `<config>/openair/providers.json`.
+ * Supports user overrides from both `OpenAirSettings` and `<config>/openair/providers.json`.
  */
 object ProviderRegistry {
     private val gson = Gson()
@@ -38,6 +41,7 @@ object ProviderRegistry {
             command = "npx",
             args = listOf("-y", "@agentclientprotocol/claude-agent-acp@0.97.0"),
             loginHint = "Run `claude auth login` in a terminal.",
+            loginCommand = listOf("claude", "auth", "login"),
         ),
         ProviderSpec(
             id = "codex-acp",
@@ -45,6 +49,7 @@ object ProviderRegistry {
             command = "npx",
             args = listOf("-y", "@agentclientprotocol/codex-acp@2.3.0"),
             loginHint = "Run `codex login` in a terminal.",
+            loginCommand = listOf("codex", "login"),
         ),
         ProviderSpec(
             id = "antigravity-acp",
@@ -52,16 +57,39 @@ object ProviderRegistry {
             command = "agy",
             args = listOf("acp"),
             loginHint = "Run `agy login` in a terminal.",
+            loginCommand = listOf("agy", "login"),
         ),
     )
 
     fun listSpecs(): List<ProviderSpec> {
-        val overrides = loadOverrides()
+        val fileOverrides = loadOverrides()
+        val settingsState = OpenAirSettings.instanceOrNull()?.state
         return builtins.map { base ->
-            val ov = overrides[base.id] ?: return@map base
-            val cmd = ov.command?.takeIf { it.isNotBlank() } ?: base.command
-            val args = (ov.args ?: base.args) + ov.extraArgs.orEmpty()
-            val env = base.env + ov.env.orEmpty()
+            var cmd = base.command
+            var args = base.args
+            var env = base.env
+
+            fileOverrides[base.id]?.let { ov ->
+                ov.command?.takeIf { it.isNotBlank() }?.let { cmd = it }
+                args = (ov.args ?: args) + ov.extraArgs.orEmpty()
+                env = env + ov.env.orEmpty()
+            }
+
+            settingsState?.providers?.get(base.id)?.let { ui ->
+                ui.customExecutable.trim().takeIf { it.isNotEmpty() }?.let {
+                    cmd = it
+                    // Custom direct binary usually still needs default args unless empty; keep base args.
+                }
+                val extra = OpenAirSettings.parseArgs(ui.extraArgs)
+                if (extra.isNotEmpty()) {
+                    args = args + extra
+                }
+                val uiEnv = OpenAirSettings.parseEnv(ui.envText)
+                if (uiEnv.isNotEmpty()) {
+                    env = env + uiEnv
+                }
+            }
+
             base.copy(command = cmd, args = args, env = env)
         }
     }

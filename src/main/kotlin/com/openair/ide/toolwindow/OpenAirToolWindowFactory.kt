@@ -3,6 +3,7 @@ package com.openair.ide.toolwindow
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.components.service
+import com.intellij.openapi.options.ShowSettingsUtil
 import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.Messages
@@ -20,6 +21,7 @@ import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import com.openair.acp.ProviderRegistry
 import com.openair.ide.editor.OpenAirEditorService
+import com.openair.ide.settings.OpenAirSettingsConfigurable
 import com.openair.session.AgentStatus
 import com.openair.session.AgentTask
 import com.openair.session.TaskManager
@@ -65,12 +67,24 @@ class OpenAirToolWindowFactory : ToolWindowFactory, DumbAware {
             add(countLabel, BorderLayout.CENTER)
         }
 
-        val header = JBPanel<JBPanel<*>>(BorderLayout(JBUI.scale(8), 0)).apply {
-            border = JBUI.Borders.emptyBottom(8)
-            add(headerLeft, BorderLayout.WEST)
+        val headerActions = JBPanel<JBPanel<*>>(BorderLayout(JBUI.scale(4), 0)).apply {
+            isOpaque = false
+            add(JButton(AllIcons.General.Settings).apply {
+                toolTipText = "OpenAir Settings"
+                addActionListener {
+                    ShowSettingsUtil.getInstance()
+                        .showSettingsDialog(project, OpenAirSettingsConfigurable::class.java)
+                }
+            }, BorderLayout.WEST)
             add(JButton("New Task", AllIcons.General.Add).apply {
                 addActionListener { editorService.openNewTask() }
             }, BorderLayout.EAST)
+        }
+
+        val header = JBPanel<JBPanel<*>>(BorderLayout(JBUI.scale(8), 0)).apply {
+            border = JBUI.Borders.emptyBottom(8)
+            add(headerLeft, BorderLayout.WEST)
+            add(headerActions, BorderLayout.EAST)
         }
 
         val searchField = SearchTextField(false).apply {

@@ -32,9 +32,9 @@ class TimelineReducer(initialEntries: List<AgentEntry> = emptyList()) {
         sealed = true
     }
 
-    fun pushUser(text: String) {
+    fun pushUser(text: String, attachments: List<String> = emptyList(), images: List<AgentImage> = emptyList()) {
         sealed = false
-        entries.add(AgentEntry.user(text))
+        entries.add(AgentEntry.user(text, attachments = attachments, images = images))
     }
 
     fun markLastUserDone(doneMs: Long = System.currentTimeMillis()) {

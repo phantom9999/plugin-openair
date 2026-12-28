@@ -4,7 +4,9 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.openair.session.AgentConfigOption
+import com.openair.session.AgentPromptPayload
 import java.io.Closeable
+import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
@@ -51,18 +53,100 @@ class AcpClient private constructor(
         return dialect.request("session/load", params)
     }
 
-    fun prompt(sessionId: String, text: String): CompletableFuture<JsonObject> {
+    fun prompt(sessionId: String, text: String): CompletableFuture<JsonObject> =
+        prompt(sessionId, AgentPromptPayload(text = text), null)
+
+    fun prompt(sessionId: String, payload: AgentPromptPayload, cwd: Path?): CompletableFuture<JsonObject> {
+        val blocks = JsonArray()
+        blocks.add(JsonObject().apply {
+            addProperty("type", "text")
+            addProperty("text", payload.text)
+        })
+
+        for (rawFile in payload.files.distinct()) {
+            val clean = rawFile.substringBefore('#').trim()
+            if (clean.isEmpty()) continue
+            val resolved = resolveFile(clean, cwd)
+            if (resolved != null && Files.isRegularFile(resolved)) {
+                val size = runCatching { Files.size(resolved) }.getOrDefault(0L)
+                val uri = resolved.toUri().toString()
+                val mime = guessMimeType(resolved.fileName.toString())
+                if (negotiated.supportsEmbeddedContext && size in 0..MAX_EMBED_BYTES && isTextMime(mime)) {
+                    val content = runCatching { Files.readString(resolved, Charsets.UTF_8) }.getOrNull()
+                    if (content != null && !content.contains('\u0000')) {
+                        blocks.add(JsonObject().apply {
+                            addProperty("type", "resource")
+                            add("resource", JsonObject().apply {
+                                addProperty("uri", uri)
+                                addProperty("mimeType", mime)
+                                addProperty("text", content)
+                            })
+                        })
+                        continue
+                    }
+                }
+                blocks.add(JsonObject().apply {
+                    addProperty("type", "resource_link")
+                    addProperty("uri", uri)
+                    addProperty("name", resolved.fileName.toString())
+                    addProperty("mimeType", mime)
+                    addProperty("size", size)
+                })
+            }
+        }
+
+        if (negotiated.supportsImage) {
+            for (img in payload.images) {
+                if (img.data.isBlank()) continue
+                blocks.add(JsonObject().apply {
+                    addProperty("type", "image")
+                    addProperty("mimeType", img.mimeType.ifBlank { "image/png" })
+                    addProperty("data", img.data)
+                })
+            }
+        }
+
         val params = JsonObject().apply {
             addProperty("sessionId", sessionId)
-            add("prompt", JsonArray().apply {
-                add(JsonObject().apply {
-                    addProperty("type", "text")
-                    addProperty("text", text)
-                })
-            })
+            add("prompt", blocks)
         }
         return dialect.request("session/prompt", params)
     }
+
+    private fun resolveFile(raw: String, cwd: Path?): Path? = try {
+        val p = Path.of(raw)
+        if (p.isAbsolute) p.normalize() else cwd?.resolve(p)?.normalize()
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun guessMimeType(name: String): String = when (name.substringAfterLast('.', "").lowercase()) {
+        "c", "h" -> "text/x-c"
+        "cc", "cpp", "cxx", "hh", "hpp", "hxx" -> "text/x-c++"
+        "cmake", "txt", "log" -> "text/plain"
+        "md" -> "text/markdown"
+        "json" -> "application/json"
+        "yaml", "yml" -> "application/yaml"
+        "toml" -> "application/toml"
+        "xml", "html" -> "text/xml"
+        "py" -> "text/x-python"
+        "js", "mjs" -> "text/javascript"
+        "ts", "tsx" -> "text/typescript"
+        "kt" -> "text/x-kotlin"
+        "java" -> "text/x-java-source"
+        "rs" -> "text/x-rust"
+        "go" -> "text/x-go"
+        "sh", "zsh" -> "text/x-shellscript"
+        "png" -> "image/png"
+        "jpg", "jpeg" -> "image/jpeg"
+        "gif" -> "image/gif"
+        "webp" -> "image/webp"
+        "pdf" -> "application/pdf"
+        else -> "text/plain"
+    }
+
+    private fun isTextMime(mime: String): Boolean =
+        mime.startsWith("text/") || mime in setOf("application/json", "application/yaml", "application/toml")
 
     fun cancel(sessionId: String) {
         dialect.notify("session/cancel", JsonObject().apply {
@@ -95,6 +179,7 @@ class AcpClient private constructor(
         const val CLIENT_NAME = "openair-clion"
         const val CLIENT_VERSION = "0.1.0"
         private const val INIT_TIMEOUT_SECONDS = 30L
+        private const val MAX_EMBED_BYTES = 32L * 1024L
 
         fun connect(
             spec: ProviderSpec,

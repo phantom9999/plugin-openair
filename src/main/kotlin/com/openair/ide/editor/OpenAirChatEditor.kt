@@ -1,5 +1,6 @@
 package com.openair.ide.editor
 
+import com.intellij.openapi.components.service
 import com.intellij.openapi.fileEditor.FileEditor
 import com.intellij.openapi.fileEditor.FileEditorState
 import com.intellij.openapi.project.Project
@@ -44,6 +45,19 @@ class OpenAirChatEditor(
             }
             rootPanel.add(fallback, BorderLayout.CENTER)
         }
+        project.service<OpenAirEditorService>().registerEditor(file.key, this)
+    }
+
+    fun insertContext(snippet: String) {
+        bridge?.pushInsertContext(snippet)
+    }
+
+    fun focusComposer() {
+        bridge?.pushFocusComposer()
+    }
+
+    fun cycleThoughtLevel() {
+        bridge?.pushCycleThoughtLevel()
     }
 
     override fun getComponent(): JComponent = rootPanel
@@ -65,6 +79,7 @@ class OpenAirChatEditor(
     override fun removePropertyChangeListener(listener: PropertyChangeListener) = Unit
 
     override fun dispose() {
+        project.service<OpenAirEditorService>().unregisterEditor(file.key, this)
         bridge?.let { Disposer.dispose(it) }
         bridge = null
         browser?.let { Disposer.dispose(it) }

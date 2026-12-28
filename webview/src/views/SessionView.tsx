@@ -1,7 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { requestHost, sendToHost } from "../bridge/client";
-import type { AgentEntry, AgentTask, InitPayload, ProviderSnapshot } from "../bridge/types";
+import type {
+  AgentChange,
+  AgentEntry,
+  AgentImage,
+  AgentTask,
+  InitPayload,
+  ProviderSnapshot,
+} from "../bridge/types";
+import { ChangesDrawer } from "../components/ChangesDrawer";
+import { ComposerInput, extractReferencedFiles } from "../components/ComposerInput";
 import { ConfigPickers } from "../components/ConfigPickers";
+import { FindBar } from "../components/FindBar";
 import { Markdown } from "../components/Markdown";
 import { PermissionCard } from "../components/PermissionCard";
 import { PlanCard } from "../components/PlanCard";
@@ -33,19 +43,42 @@ function formatTokens(n: number): string {
   return String(n);
 }
 
+function entrySearchText(entry: AgentEntry): string {
+  return [
+    entry.text,
+    entry.title,
+    entry.description,
+    entry.command,
+    entry.output,
+    entry.message,
+  ]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+}
+
 export function SessionView({
   init,
   providers,
   task,
   entries,
+  changes,
+  onChangesUpdated,
 }: {
   init: InitPayload;
   providers: ProviderSnapshot[];
   task: AgentTask | null;
   entries: AgentEntry[];
+  changes: AgentChange[];
+  onChangesUpdated: (next: AgentChange[]) => void;
 }) {
   const [draft, setDraft] = useState("");
+  const [images, setImages] = useState<AgentImage[]>([]);
   const [stickToBottom, setStickToBottom] = useState(true);
+  const [showChanges, setShowChanges] = useState(false);
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState("");
+  const [findIdx, setFindIdx] = useState(0);
   const streamRef = useRef<HTMLDivElement>(null);
 
   const busy = task
@@ -57,6 +90,37 @@ export function SessionView({
     if (!id) return "Agent";
     return providers.find((p) => p.id === id)?.name ?? id;
   }, [providers, task?.provider]);
+
+  const matchedIndices = useMemo(() => {
+    const q = findQuery.trim().toLowerCase();
+    if (!q) return [];
+    const out: number[] = [];
+    entries.forEach((e, idx) => {
+      if (entrySearchText(e).includes(q)) out.push(idx);
+    });
+    return out;
+  }, [entries, findQuery]);
+
+  const activeMatchEntry = matchedIndices.length > 0
+    ? matchedIndices[findIdx % matchedIndices.length]
+    : -1;
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        setFindOpen(true);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  useEffect(() => {
+    if (activeMatchEntry < 0) return;
+    const node = streamRef.current?.querySelector(`[data-entry-idx="${activeMatchEntry}"]`);
+    node?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [activeMatchEntry, findIdx]);
 
   useEffect(() => {
     if (!stickToBottom) return;
@@ -84,12 +148,20 @@ export function SessionView({
   const handleSend = () => {
     if (!task) return;
     const text = draft.trim();
-    if (!text) return;
+    if (!text && images.length === 0) return;
+    const files = extractReferencedFiles(text);
+    const attachedImages = images;
     setDraft("");
+    setImages([]);
     setStickToBottom(true);
-    void requestHost((id) => ({ type: "sendMessage", id, taskId: task.id, text })).catch(
-      (err) => console.error("sendMessage failed:", err),
-    );
+    void requestHost((id) => ({
+      type: "sendMessage",
+      id,
+      taskId: task.id,
+      text,
+      files,
+      images: attachedImages,
+    })).catch((err) => console.error("sendMessage failed:", err));
   };
 
   if (!task) {
@@ -101,6 +173,7 @@ export function SessionView({
     task.usage && task.usage.size > 0
       ? Math.min(100, Math.round((task.usage.used / task.usage.size) * 100))
       : null;
+  const canAttachImages = task.capabilities?.images !== false;
 
   return (
     <div className="oa-shell">
@@ -115,6 +188,13 @@ export function SessionView({
           </span>
         </div>
         <div className="oa-header-right">
+          <button
+            type="button"
+            className={`oa-btn ${showChanges ? "oa-btn-primary" : ""}`}
+            onClick={() => setShowChanges((v) => !v)}
+          >
+            更改{changes.length > 0 ? ` (${changes.length})` : ""}
+          </button>
           <span className="oa-badge">{init.projectName}</span>
           <button
             type="button"
@@ -126,77 +206,156 @@ export function SessionView({
         </div>
       </header>
 
-      <main className="oa-stream" ref={streamRef} onScroll={handleScroll}>
-        <div className="oa-stream-inner">
-          {entries.map((entry, idx) => {
-            switch (entry.type) {
-              case "user":
-                return (
-                  <div key={idx} className="oa-msg-user">
-                    {entry.text}
-                  </div>
-                );
-              case "thought":
-                return (
-                  <ThinkingFold
-                    key={idx}
-                    text={entry.text ?? ""}
-                    streaming={busy && idx === lastEntryIdx}
-                  />
-                );
-              case "agent":
-                return (
-                  <div key={idx} className="oa-agent-card">
-                    <Markdown text={entry.text ?? ""} />
-                  </div>
-                );
-              case "tool":
-                return <ToolCard key={entry.id ?? idx} entry={entry} />;
-              case "plan":
-                return <PlanCard key={idx} entry={entry} />;
-              case "permission":
-                return (
-                  <PermissionCard
-                    key={entry.permissionId ?? idx}
-                    taskId={task.id}
-                    entry={entry}
-                  />
-                );
-              case "notice":
-                return (
-                  <div key={idx} className="oa-notice">
-                    <strong>{entry.title}</strong>
-                    {entry.description ? ` · ${entry.description}` : ""}
-                  </div>
-                );
-              case "error":
-                return (
-                  <div
-                    key={idx}
-                    className={`oa-banner ${entry.warning ? "oa-banner-warn" : "oa-banner-err"}`}
-                  >
-                    {entry.message}
-                  </div>
-                );
-              default:
-                return null;
-            }
-          })}
+      {findOpen && (
+        <FindBar
+          query={findQuery}
+          onQueryChange={(q) => {
+            setFindQuery(q);
+            setFindIdx(0);
+          }}
+          matchCount={matchedIndices.length}
+          currentIndex={matchedIndices.length > 0 ? findIdx % matchedIndices.length : 0}
+          onPrev={() =>
+            setFindIdx((i) =>
+              matchedIndices.length > 0
+                ? (i - 1 + matchedIndices.length) % matchedIndices.length
+                : 0,
+            )
+          }
+          onNext={() =>
+            setFindIdx((i) => (matchedIndices.length > 0 ? (i + 1) % matchedIndices.length : 0))
+          }
+          onClose={() => {
+            setFindOpen(false);
+            setFindQuery("");
+          }}
+        />
+      )}
 
-          {busy && (
-            <div className="oa-working-row">
-              <span className="oa-spinner" />
-              <span>
-                {task.status === "starting"
-                  ? "正在启动 Agent 会话…"
-                  : task.status === "needsInput"
-                    ? "等待你批准权限请求…"
-                    : "正在思考与执行…"}
-              </span>
-            </div>
-          )}
-        </div>
-      </main>
+      <div className="oa-session-body">
+        <main className="oa-stream" ref={streamRef} onScroll={handleScroll}>
+          <div className="oa-stream-inner">
+            {entries.map((entry, idx) => {
+              const isActiveMatch = idx === activeMatchEntry;
+              const isMatched = matchedIndices.includes(idx);
+              const cls = isActiveMatch
+                ? "oa-entry-match-active"
+                : isMatched
+                  ? "oa-entry-match"
+                  : "";
+              let content = null;
+              switch (entry.type) {
+                case "user":
+                  content = (
+                    <div className="oa-msg-user">
+                      {entry.images && entry.images.length > 0 && (
+                        <div className="oa-image-strip">
+                          {entry.images.map((img, i) => (
+                            <img
+                              key={i}
+                              className="oa-msg-image"
+                              src={`data:${img.mimeType};base64,${img.data}`}
+                              alt={img.name ?? "image"}
+                            />
+                          ))}
+                        </div>
+                      )}
+                      {entry.text && <div>{entry.text}</div>}
+                      {entry.attachments && entry.attachments.length > 0 && (
+                        <div className="oa-user-files">
+                          {entry.attachments.map((f) => (
+                            <button
+                              key={f}
+                              type="button"
+                              className="oa-file-link"
+                              onClick={() => sendToHost({ type: "openFile", path: f, line: 1 })}
+                            >
+                              @{f}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                  break;
+                case "thought":
+                  content = (
+                    <ThinkingFold
+                      text={entry.text ?? ""}
+                      streaming={busy && idx === lastEntryIdx}
+                    />
+                  );
+                  break;
+                case "agent":
+                  content = (
+                    <div className="oa-agent-card">
+                      <Markdown text={entry.text ?? ""} />
+                    </div>
+                  );
+                  break;
+                case "tool":
+                  content = <ToolCard entry={entry} />;
+                  break;
+                case "plan":
+                  content = <PlanCard entry={entry} />;
+                  break;
+                case "permission":
+                  content = <PermissionCard taskId={task.id} entry={entry} />;
+                  break;
+                case "notice":
+                  content = (
+                    <div className="oa-notice">
+                      <strong>{entry.title}</strong>
+                      {entry.description ? ` · ${entry.description}` : ""}
+                    </div>
+                  );
+                  break;
+                case "error":
+                  content = (
+                    <div
+                      className={`oa-banner ${entry.warning ? "oa-banner-warn" : "oa-banner-err"}`}
+                    >
+                      {entry.message}
+                    </div>
+                  );
+                  break;
+              }
+              return content ? (
+                <div
+                  key={entry.id ?? entry.permissionId ?? idx}
+                  data-entry-idx={idx}
+                  className={cls || undefined}
+                  style={entry.type === "user" ? { display: "flex", justifyContent: "flex-end" } : undefined}
+                >
+                  {content}
+                </div>
+              ) : null;
+            })}
+
+            {busy && (
+              <div className="oa-working-row">
+                <span className="oa-spinner" />
+                <span>
+                  {task.status === "starting"
+                    ? "正在启动 Agent 会话…"
+                    : task.status === "needsInput"
+                      ? "等待你批准权限请求…"
+                      : "正在思考与执行…"}
+                </span>
+              </div>
+            )}
+          </div>
+        </main>
+
+        {showChanges && (
+          <ChangesDrawer
+            taskId={task.id}
+            changes={changes}
+            onChangesUpdated={onChangesUpdated}
+            onClose={() => setShowChanges(false)}
+          />
+        )}
+      </div>
 
       {!stickToBottom && (
         <button type="button" className="oa-scroll-btn" onClick={scrollToBottom}>
@@ -237,26 +396,23 @@ export function SessionView({
           </div>
         )}
 
-        <div className="oa-composer">
-          <textarea
-            className="oa-textarea"
-            rows={2}
-            placeholder={
-              busy
-                ? "Agent 正在工作，输入后将加入队列（Enter 排队，Shift+Enter 换行）…"
-                : "继续提问或给出指令（Enter 发送，Shift+Enter 换行）…"
-            }
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
-                e.preventDefault();
-                handleSend();
-              }
-            }}
-          />
-          <div className="oa-composer-footer">
-            <div className="oa-composer-tools">
+        <ComposerInput
+          value={draft}
+          onChange={setDraft}
+          images={images}
+          onImagesChange={setImages}
+          commands={task.commands}
+          rows={2}
+          disabled={task.status === "archived"}
+          canAttachImages={canAttachImages}
+          placeholder={
+            busy
+              ? "Agent 正在工作，输入后将加入队列（@ 引用文件，/ 命令）…"
+              : "继续提问或给出指令（@ 引用文件，/ 命令，Cmd+F 查找）…"
+          }
+          onSubmit={handleSend}
+          toolbarLeft={
+            <>
               <ConfigPickers
                 options={task.config}
                 disabled={task.status === "archived"}
@@ -272,8 +428,10 @@ export function SessionView({
                   {formatTokens(task.usage.used)} / {formatTokens(task.usage.size)} ({usagePct}%)
                 </span>
               )}
-            </div>
-            <div className="oa-composer-btns">
+            </>
+          }
+          toolbarRight={
+            <>
               {busy && (
                 <button
                   type="button"
@@ -286,14 +444,14 @@ export function SessionView({
               <button
                 type="button"
                 className="oa-btn oa-btn-primary"
-                disabled={!draft.trim() || task.status === "archived"}
+                disabled={(!draft.trim() && images.length === 0) || task.status === "archived"}
                 onClick={handleSend}
               >
                 {busy ? "排队发送" : "发送"}
               </button>
-            </div>
-          </div>
-        </div>
+            </>
+          }
+        />
       </footer>
     </div>
   );

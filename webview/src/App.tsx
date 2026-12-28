@@ -1,6 +1,12 @@
 import { useEffect, useState } from "react";
 import { onHostMessage } from "./bridge/client";
-import type { AgentEntry, AgentTask, InitPayload, ProviderSnapshot } from "./bridge/types";
+import type {
+  AgentChange,
+  AgentEntry,
+  AgentTask,
+  InitPayload,
+  ProviderSnapshot,
+} from "./bridge/types";
 import { HomeView } from "./views/HomeView";
 import { SessionView } from "./views/SessionView";
 
@@ -9,6 +15,7 @@ export function App() {
   const [providers, setProviders] = useState<ProviderSnapshot[]>([]);
   const [task, setTask] = useState<AgentTask | null>(null);
   const [entries, setEntries] = useState<AgentEntry[]>([]);
+  const [changes, setChanges] = useState<AgentChange[]>([]);
 
   useEffect(() => {
     return onHostMessage((msg) => {
@@ -17,6 +24,7 @@ export function App() {
         setProviders(msg.payload.providers ?? []);
         setTask(msg.payload.task ?? null);
         setEntries(msg.payload.entries ?? []);
+        setChanges(msg.payload.changes ?? []);
       } else if (msg.type === "theme") {
         setInit((prev) => (prev ? { ...prev, theme: msg.payload } : prev));
       } else if (msg.type === "providers") {
@@ -25,6 +33,8 @@ export function App() {
         setTask(msg.payload);
       } else if (msg.type === "entriesUpdated") {
         setEntries(msg.payload.entries);
+      } else if (msg.type === "changesUpdated") {
+        setChanges(msg.payload.changes);
       }
     });
   }, []);
@@ -36,6 +46,13 @@ export function App() {
   return init.tabKind === "newTask" ? (
     <HomeView init={init} providers={providers} />
   ) : (
-    <SessionView init={init} providers={providers} task={task} entries={entries} />
+    <SessionView
+      init={init}
+      providers={providers}
+      task={task}
+      entries={entries}
+      changes={changes}
+      onChangesUpdated={setChanges}
+    />
   );
 }

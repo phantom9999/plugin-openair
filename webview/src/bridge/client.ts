@@ -1,8 +1,10 @@
 import type {
+  AgentChange,
   AgentEntry,
   AgentTask,
   HostToWebMessage,
   InitPayload,
+  ProjectFileMatch,
   ProviderSnapshot,
   ThemeTokens,
   WebToHostMessage,
@@ -180,6 +182,9 @@ function handleMockMessage(msg: WebToHostMessage): void {
         text: "已修改 `src/main.cpp:2`，在调用 `run()` 前增加了初始化返回值检查：\n\n```cpp\nif (!init()) return 1;\nreturn run();\n```",
       },
     ];
+    const mockChanges: AgentChange[] = [
+      { path: "src/main.cpp", status: "modified", added: 2, removed: 1, canRollback: true },
+    ];
     const mockInit: InitPayload = {
       tabKind: window.location.hash === "#new" ? "newTask" : "session",
       taskId: mockTask.id,
@@ -189,6 +194,7 @@ function handleMockMessage(msg: WebToHostMessage): void {
       providers: MOCK_PROVIDERS,
       task: window.location.hash === "#new" ? null : mockTask,
       entries: window.location.hash === "#new" ? null : mockEntries,
+      changes: window.location.hash === "#new" ? [] : mockChanges,
       theme: dark
         ? {
             isDark: true,
@@ -222,6 +228,15 @@ function handleMockMessage(msg: WebToHostMessage): void {
           },
     };
     window.setTimeout(() => handleHostMessage({ type: "init", payload: mockInit }), 20);
+  } else if (msg.type === "searchFiles") {
+    const sample: ProjectFileMatch[] = [
+      { path: "CMakeLists.txt", name: "CMakeLists.txt" },
+      { path: "src/main.cpp", name: "main.cpp" },
+      { path: "src/parser.hpp", name: "parser.hpp" },
+    ].filter((f) => f.path.toLowerCase().includes(msg.query.toLowerCase()));
+    handleHostMessage({ type: "response", id: msg.id, ok: true, result: sample });
+  } else if (msg.type === "rollbackFile") {
+    handleHostMessage({ type: "response", id: msg.id, ok: true, result: [] });
   } else if (msg.type === "createTask" || msg.type === "sendMessage") {
     handleHostMessage({ type: "response", id: msg.id, ok: true, result: { ok: true } });
   }

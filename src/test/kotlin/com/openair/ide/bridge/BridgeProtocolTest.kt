@@ -29,6 +29,18 @@ class BridgeProtocolTest {
             """{"type":"openFile","path":"src/main.cpp","line":42}""",
         )
         assertEquals(WebToHostMessage.OpenFile("src/main.cpp", 42), openFile)
+
+        val search = BridgeProtocol.decodeWebMessage("""{"type":"searchFiles","id":"s-1","query":"main"}""")
+        assertEquals(WebToHostMessage.SearchFiles("s-1", "main"), search)
+
+        val diff = BridgeProtocol.decodeWebMessage("""{"type":"openDiff","taskId":"t-1","path":"src/main.cpp"}""")
+        assertEquals(WebToHostMessage.OpenDiff("t-1", "src/main.cpp"), diff)
+
+        val rollback = BridgeProtocol.decodeWebMessage("""{"type":"rollbackFile","id":"r-1","taskId":"t-1","path":"src/main.cpp"}""")
+        assertEquals(WebToHostMessage.RollbackFile("r-1", "t-1", "src/main.cpp"), rollback)
+
+        assertEquals("src/main.cpp" to 10, BridgeProtocol.parseFileTarget("@src/main.cpp#L10-25", null))
+        assertEquals("src/main.cpp" to 42, BridgeProtocol.parseFileTarget("src/main.cpp:42", null))
     }
 
     @Test
