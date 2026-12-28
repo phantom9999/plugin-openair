@@ -38,7 +38,7 @@ CLion 插件：将 OpenIDEA「智能体（Agents）」的 Chat UI 与多会话�
 ## 常用命令
 
 ```bash
-export JAVA_HOME=/Users/zhangyanan/Applications/CLion.app/Contents/jbr/Contents/Home
+export JAVA_HOME="$HOME/Applications/CLion.app/Contents/jbr/Contents/Home"
 
 # 安装前端依赖 & 独立构建/预览
 pnpm --dir webview install

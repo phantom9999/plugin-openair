@@ -394,23 +394,23 @@ plugin-openair/
 
 ## 参考：OpenIDEA 核心源码索引
 
-以下路径均位于 `/Users/zhangyanan/code/opensource/openidea`：
-- 产品文档：[docs/zh/guide/agents.mdx](file:///Users/zhangyanan/code/opensource/openidea/docs/zh/guide/agents.mdx)
-- 后端引擎入口与任务管理：[crates/ide-agent/src/lib.rs](file:///Users/zhangyanan/code/opensource/openidea/crates/ide-agent/src/lib.rs)
-- 内置 Harness 与启动解析：[crates/ide-agent/src/provider.rs](file:///Users/zhangyanan/code/opensource/openidea/crates/ide-agent/src/provider.rs)
-- ACP v1/v2 协议协商：[crates/ide-agent/src/acp/mod.rs](file:///Users/zhangyanan/code/opensource/openidea/crates/ide-agent/src/acp/mod.rs)
-- ACP v2 → v1 归一化：[crates/ide-agent/src/acp/normalize.rs](file:///Users/zhangyanan/code/opensource/openidea/crates/ide-agent/src/acp/normalize.rs)
-- 免 Prompt 能力与模型探测：[crates/ide-agent/src/acp/discover.rs](file:///Users/zhangyanan/code/opensource/openidea/crates/ide-agent/src/acp/discover.rs)
-- 数据模型与 IPC 类型：[crates/ide-agent/src/model.rs](file:///Users/zhangyanan/code/opensource/openidea/crates/ide-agent/src/model.rs)
-- 时间线折叠逻辑：[crates/ide-agent/src/timeline.rs](file:///Users/zhangyanan/code/opensource/openidea/crates/ide-agent/src/timeline.rs)
-- 主会话与 Subagent 管理：[crates/ide-agent/src/conversation.rs](file:///Users/zhangyanan/code/opensource/openidea/crates/ide-agent/src/conversation.rs)
-- 前端注册入口：[src/features/agents/index.ts](file:///Users/zhangyanan/code/opensource/openidea/src/features/agents/index.ts)
-- 侧栏工具窗口：[src/features/agents/AgentsView.tsx](file:///Users/zhangyanan/code/opensource/openidea/src/features/agents/AgentsView.tsx)
-- 新建任务页：[src/features/agents/HomeEditor.tsx](file:///Users/zhangyanan/code/opensource/openidea/src/features/agents/HomeEditor.tsx)
-- 对话标签页容器：[src/features/agents/SessionEditor.tsx](file:///Users/zhangyanan/code/opensource/openidea/src/features/agents/SessionEditor.tsx)
+以下路径相对于 OpenIDEA 仓库根目录（例如 `~/code/opensource/openidea`）：
+- 产品文档：`docs/zh/guide/agents.mdx`
+- 后端引擎入口与任务管理：`crates/ide-agent/src/lib.rs`
+- 内置 Harness 与启动解析：`crates/ide-agent/src/provider.rs`
+- ACP v1/v2 协议协商：`crates/ide-agent/src/acp/mod.rs`
+- ACP v2 → v1 归一化：`crates/ide-agent/src/acp/normalize.rs`
+- 免 Prompt 能力与模型探测：`crates/ide-agent/src/acp/discover.rs`
+- 数据模型与 IPC 类型：`crates/ide-agent/src/model.rs`
+- 时间线折叠逻辑：`crates/ide-agent/src/timeline.rs`
+- 主会话与 Subagent 管理：`crates/ide-agent/src/conversation.rs`
+- 前端注册入口：`src/features/agents/index.ts`
+- 侧栏工具窗口：`src/features/agents/AgentsView.tsx`
+- 新建任务页：`src/features/agents/HomeEditor.tsx`
+- 对话标签页容器：`src/features/agents/SessionEditor.tsx`
 - 对话头部 / 流 / 输入区 / 工具与消息渲染：
-  - [src/features/agents/session/SessionHeader.tsx](file:///Users/zhangyanan/code/opensource/openidea/src/features/agents/session/SessionHeader.tsx)
-  - [src/features/agents/session/Stream.tsx](file:///Users/zhangyanan/code/opensource/openidea/src/features/agents/session/Stream.tsx)
-  - [src/features/agents/session/SessionComposer.tsx](file:///Users/zhangyanan/code/opensource/openidea/src/features/agents/session/SessionComposer.tsx)
-  - [src/features/agents/session/toolEntries.tsx](file:///Users/zhangyanan/code/opensource/openidea/src/features/agents/session/toolEntries.tsx)
-  - [src/features/agents/session/messages.tsx](file:///Users/zhangyanan/code/opensource/openidea/src/features/agents/session/messages.tsx)
+  - `src/features/agents/session/SessionHeader.tsx`
+  - `src/features/agents/session/Stream.tsx`
+  - `src/features/agents/session/SessionComposer.tsx`
+  - `src/features/agents/session/toolEntries.tsx`
+  - `src/features/agents/session/messages.tsx`

@@ -73,7 +73,7 @@ Stack: **Kotlin 2.5.0** · **JDK 25** (CLion 2026.3 bundled JBR) · **Gradle 9.9
 Point `JAVA_HOME` at CLion's bundled JBR 25 so Gradle/Kotlin align cleanly with `JavaVersion.VERSION_25`:
 
 ```bash
-export JAVA_HOME=/Users/zhangyanan/Applications/CLion.app/Contents/jbr/Contents/Home
+export JAVA_HOME="$HOME/Applications/CLion.app/Contents/jbr/Contents/Home"
 
 # Frontend standalone preview / typecheck / build
 pnpm --dir webview dev
