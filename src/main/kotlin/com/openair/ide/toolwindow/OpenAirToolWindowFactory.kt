@@ -253,7 +253,7 @@ private class SidebarCellRenderer(
                 AgentStatus.STARTING, AgentStatus.RUNNING -> AllIcons.Process.Step_1
                 AgentStatus.FAILED, AgentStatus.LIMITED -> AllIcons.General.Error
                 AgentStatus.READY -> AllIcons.General.InspectionsOK
-                AgentStatus.ARCHIVED -> AllIcons.Actions.Archive
+                AgentStatus.ARCHIVED -> AllIcons.FileTypes.Archive
             }
             val titleText = if (task.unread) "● ${task.title}" else task.title
             val meta = buildString {
@@ -266,7 +266,7 @@ private class SidebarCellRenderer(
                 background = bg
                 add(JBLabel(titleText, icon, JBLabel.LEFT).apply {
                     foreground = fg
-                    if (task.unread) font = font.asBold()
+                    if (task.unread) font = JBUI.Fonts.label().asBold()
                 }, BorderLayout.CENTER)
                 add(JBLabel(meta).apply {
                     foreground = muted

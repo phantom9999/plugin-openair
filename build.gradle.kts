@@ -1,5 +1,4 @@
 import java.util.Properties
-import org.jetbrains.intellij.platform.gradle.TestFrameworkType
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -32,7 +31,6 @@ dependencies {
     intellijPlatform {
         local(clionLocalPath)
         bundledPlugin("com.intellij.modules.jcef")
-        testFramework(TestFrameworkType.Platform)
     }
 
     implementation("com.google.code.gson:gson:2.11.0")
@@ -54,7 +52,7 @@ kotlin {
     }
 }
 
-val buildWebview by tasks.registering(Exec::class) {
+val buildWebview = tasks.register<Exec>("buildWebview") {
     onlyIf { !skipWebviewBuild }
     workingDir = file("webview")
     commandLine("pnpm", "build")
