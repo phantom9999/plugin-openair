@@ -130,11 +130,11 @@ flowchart LR
 
 ### 3.2 三端接入方式对比
 
-| Harness | 默认启动命令（参考 OpenIDEA `provider.rs`） | 协议代际 | 登录命令 | 特有注意项 |
+| Harness | 插件默认查找命令 | 协议代际 | 登录命令 | 特有注意项 |
 | --- | --- | --- | --- | --- |
-| **Claude Code** | `npx -y @agentclientprotocol/claude-agent-acp@0.97.0`（支持配置本地已安装二进制覆盖） | **ACP v2**（兼容 v1） | `claude auth login` | 必须实现 ACP v2 → v1 归一化（`state_update`、`tool_call_content_chunk` 等）；`AskUserQuestion` 以 `elicitation/create` 表单形态下发；`npx` 依赖 Node.js 且首次需联网拉取；模式含 `default` / `plan` / `acceptEdits` / `bypassPermissions` |
-| **Codex** | `npx -y @agentclientprotocol/codex-acp@2.3.0`（支持配置本地已安装二进制覆盖） | ACP v1 / v2 | `codex login` | 技能命令通常带 `$` 前缀（参考 `config.rs`）；模式含 `read-only` / `ask` / `auto` / `full-access`；同样依赖 Node.js/`npx` 或本地二进制 |
-| **AGY（Google Antigravity）** | `agy acp` | **ACP v1**（CLI 原生内置） | `agy login` | 直接调用 `agy` CLI，不依赖 `npx`；Windows 下部分工具路径需做格式规范化（参考 `tool_diff.rs`）；用量查询后续可选调用 `agy` CLI 的 usage 命令 |
+| **Claude Code** | `claude-agent-acp`（兼容别名 `claude-acp`、`claude-code-acp`，支持配置自定义路径） | **ACP v2**（兼容 v1） | `claude auth login` | 必须实现 ACP v2 → v1 归一化（`state_update`、`tool_call_content_chunk` 等）；`AskUserQuestion` 以 `elicitation/create` 表单形态下发；模式含 `default` / `plan` / `acceptEdits` / `bypassPermissions` |
+| **Codex** | `codex-acp`（支持配置自定义路径） | ACP v1 / v2 | `codex login` | 技能命令通常带 `$` 前缀（参考 `config.rs`）；模式含 `read-only` / `ask` / `auto` / `full-access` |
+| **AGY（Google Antigravity）** | `agy acp`（兼容别名 `antigravity`） | **ACP v1**（CLI 原生内置） | `agy login` | 直接调用 `agy` CLI；Windows 下部分工具路径需做格式规范化（参考 `tool_diff.rs`）；用量查询后续可选调用 `agy` CLI 的 usage 命令 |
 
 > **说明**：OpenIDEA 的内置定义中保留了 `claude-acp`、`codex-acp`（仅从默认 UI 列表中隐藏，因为 OpenIDEA 额外维护了原生 `claude` stream-json 与 `codex app-server` 驱动），而 `antigravity-acp` 本身就是纯 ACP 驱动。我们在 `plugin-openair` 中可直接使用这三个官方 ACP 入口。
 
@@ -162,8 +162,8 @@ flowchart LR
 ## 4. `plugin-openair`（CLion 插件）总体架构设计
 
 ### 4.1 技术栈与平台兼容
-- **插件后端**：Kotlin 2.x + JDK 21 + Gradle + IntelliJ Platform Gradle Plugin 2.x。
-- **目标平台**：CLion 2026.3+（`sinceBuild = "263"`）；开发/调试阶段通过 IntelliJ Platform Gradle Plugin 2.x 的 `local(...)` 直接复用本机已安装的 CLion（与随附 JetBrains Runtime）免重复下载 IDE 分发包；`plugin.xml` 仅强制依赖 `com.intellij.modules.platform`，`Git4Idea` 与 `org.jetbrains.plugins.terminal` 保持可选依赖，天然兼容 CLion / IDEA / PyCharm 等 IDE。
+- **插件后端**：Kotlin 2.5.0 + JDK 25（复用 CLion 2026.3 随附 JBR）+ Gradle 9.9.4 + IntelliJ Platform Gradle Plugin 2.20.1。
+- **目标平台**：CLion 2026.3+（`sinceBuild = "263"`）；开发/调试阶段通过 IntelliJ Platform Gradle Plugin 2.x 的 `local(...)` 直接复用本机已安装的 CLion；`plugin.xml` 仅强制依赖 `com.intellij.modules.platform` 与 `com.intellij.modules.jcef`（CLion 2026.3 起 JCEF 为独立内置插件），Git 通过标准 `git` CLI 调用、Terminal 通过反射安全降级。
 - **Chat UI 前端**：React 19 + TypeScript + Vite（构建为静态资源打入插件 JAR，经由 JCEF 本地自定义 Scheme 离线加载，**不监听任何本地 TCP 端口**）。
 
 ### 4.2 UI 架构选型决策：Hybrid 混合架构
@@ -388,7 +388,7 @@ plugin-openair/
 | --- | --- |
 | **目标 CLion 版本基线** | CLion 2026.3+（`sinceBuild = "263"`），本机已安装；开发调试复用本机 CLion 与随附 JBR（JDK），Gradle 使用 Wrapper。 |
 | **UI 技术路线** | 采用 **Hybrid 混合架构（Native Kotlin/Swing 侧栏 + JCEF React 19/TypeScript 编辑区 Chat UI）**，兼顾原生 IDE 集成与 OpenIDEA Chat UI 质感。 |
-| **Harness 启动策略** | `claude-agent-acp` / `codex-acp` 默认通过 `npx` 固定版本启动，并支持在设置页指定本地已安装二进制路径；`agy` 直接调用本地 `agy acp`。 |
+| **Harness 启动策略** | 直接查找本机已安装的 ACP 二进制（`claude-agent-acp` / `codex-acp` / `agy acp`，含常用别名与包管理器目录扫描），不默认走 `npx`；支持在设置页指定自定义路径、参数与环境变量。 |
 
 ---
 
