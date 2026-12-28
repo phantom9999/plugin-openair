@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
 
 jobs:
@@ -18,3 +19,80 @@ jobs:
           node-version: 22
       - run: pnpm --dir webview install --frozen-lockfile || pnpm --dir webview install
       - run: pnpm --dir webview build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: webview-dist
+          path: webview/dist
+          retention-days: 1
+          if-no-files-found: error
+
+  plugin:
+    needs: webview
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: webview-dist
+          path: webview/dist
+
+      - name: Resolve latest CLion major version
+        id: clion
+        run: |
+          VERSION="$(curl -fsSL 'https://data.services.jetbrains.com/products/releases?code=CL&latest=true&type=release' | jq -r '.CL[0].majorVersion // empty' || true)"
+          if [ -z "$VERSION" ] || [ "$VERSION" = "null" ]; then
+            echo "::warning::Failed to resolve latest CLion version; falling back to 2026.3"
+            VERSION="2026.3"
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Using CLion $VERSION"
+
+      - name: Resolve plugin version
+        id: meta
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: "9.9.4"
+
+      - name: Test and build plugin
+        run: |
+          ARGS=(test buildPlugin -PskipWebviewBuild=true "-PclionVersion=${{ steps.clion.outputs.version }}")
+          if [ -n "${{ steps.meta.outputs.version }}" ]; then
+            ARGS+=("-PpluginVersion=${{ steps.meta.outputs.version }}")
+          fi
+          gradle "${ARGS[@]}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plugin-openair-zip
+          path: build/distributions/*.zip
+          if-no-files-found: error
+
+  release:
+    needs: plugin
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: plugin-openair-zip
+          path: dist
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.zip
+          generate_release_notes: true

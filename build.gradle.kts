@@ -1,4 +1,5 @@
 import java.util.Properties
+import org.jetbrains.intellij.platform.gradle.IntelliJPlatformType
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -11,9 +12,13 @@ val localProps = Properties().apply {
     if (f.exists()) f.inputStream().use { load(it) }
 }
 
-val clionLocalPath: String = providers.gradleProperty("clionLocalPath").orNull
-    ?: localProps.getProperty("clionLocalPath")
-    ?: error("Please set clionLocalPath in local.properties or gradle.properties")
+val clionLocalPath: String? = providers.gradleProperty("clionLocalPath").orNull
+    ?.takeIf { it.isNotBlank() }
+    ?: localProps.getProperty("clionLocalPath")?.takeIf { it.isNotBlank() }
+
+val clionVersion: String = providers.gradleProperty("clionVersion").orNull
+    ?.takeIf { it.isNotBlank() }
+    ?: "2026.3"
 
 val skipWebviewBuild: Boolean = providers.gradleProperty("skipWebviewBuild").orNull?.toBoolean() == true
 
@@ -29,7 +34,12 @@ repositories {
 
 dependencies {
     intellijPlatform {
-        local(clionLocalPath)
+        val localPath = clionLocalPath
+        if (localPath != null) {
+            local(localPath)
+        } else {
+            clion(clionVersion)
+        }
         bundledPlugin("com.intellij.modules.jcef")
     }
 
@@ -93,7 +103,12 @@ intellijPlatform {
 
     pluginVerification {
         ides {
-            local(clionLocalPath)
+            val localPath = clionLocalPath
+            if (localPath != null) {
+                local(localPath)
+            } else {
+                create(IntelliJPlatformType.CLion, clionVersion)
+            }
         }
     }
 }
