@@ -29,6 +29,8 @@ jobs:
   plugin:
     needs: webview
     runs-on: ubuntu-latest
+    outputs:
+      artifact-id: ${{ steps.upload-plugin.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v4
 
@@ -74,10 +76,12 @@ jobs:
           fi
           gradle "${ARGS[@]}"
 
-      - uses: actions/upload-artifact@v4
+      - name: Upload plugin ZIP
+        id: upload-plugin
+        uses: actions/upload-artifact@v7
         with:
-          name: plugin-openair-zip
-          path: build/distributions/*.zip
+          path: build/distributions/plugin-openair-*.zip
+          archive: false
           if-no-files-found: error
 
   release:
@@ -87,12 +91,15 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - name: Download plugin ZIP
+        uses: actions/download-artifact@v8
         with:
-          name: plugin-openair-zip
+          artifact-ids: ${{ needs.plugin.outputs.artifact-id }}
           path: dist
+          skip-decompress: true
 
       - uses: softprops/action-gh-release@v2
         with:
-          files: dist/*.zip
+          files: dist/plugin-openair-*.zip
+          fail_on_unmatched_files: true
           generate_release_notes: true
