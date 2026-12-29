@@ -18,8 +18,6 @@ import com.openair.acp.arr
 import com.openair.acp.bool
 import com.openair.acp.obj
 import com.openair.acp.str
-import com.openair.settings.CommandDecision
-import com.openair.settings.CommandPolicy
 import com.openair.settings.OpenAirSettings
 import com.openair.vcs.ChangeTracker
 import com.openair.vcs.NativeDiffOpener
@@ -943,8 +941,7 @@ class TaskManager(private val project: Project) : Disposable {
         }.orEmpty()
 
         // Auto-approve when default approval mode is configured as bypass.
-        val settingsState = OpenAirSettings.instanceOrNull()?.state
-        val autoBypass = settingsState?.defaultApprovalMode == OpenAirSettings.APPROVAL_BYPASS
+        val autoBypass = OpenAirSettings.instanceOrNull()?.state?.defaultApprovalMode == OpenAirSettings.APPROVAL_BYPASS
         if (autoBypass) {
             val allowOption = options.firstOrNull { it.kind.startsWith("allow") }
             if (allowOption != null) {
@@ -960,51 +957,6 @@ class TaskManager(private val project: Project) : Disposable {
                         addProperty("optionId", allowOption.id)
                     })
                 }
-            }
-        } else if (command != null && settingsState != null) {
-            when (CommandPolicy.evaluate(command, settingsState.allowedCommands, settingsState.blockedCommands)) {
-                CommandDecision.BLOCK -> {
-                    val rejectOption = options.firstOrNull { it.kind.startsWith("reject") }
-                    val label = "Blocked by rule (${rejectOption?.name ?: "Denied"})"
-                    synchronized(holder.lock) {
-                        holder.timeline.pushPermission(id, title, command, options)
-                        holder.timeline.resolvePermission(id, label)
-                    }
-                    scheduleFlush(holder)
-                    scheduleSave(holder)
-                    return if (rejectOption != null) {
-                        JsonObject().apply {
-                            add("outcome", JsonObject().apply {
-                                addProperty("outcome", "selected")
-                                addProperty("optionId", rejectOption.id)
-                            })
-                        }
-                    } else {
-                        JsonObject().apply {
-                            add("outcome", JsonObject().apply {
-                                addProperty("outcome", "cancelled")
-                            })
-                        }
-                    }
-                }
-                CommandDecision.ALLOW -> {
-                    val allowOption = options.firstOrNull { it.kind.startsWith("allow") }
-                    if (allowOption != null) {
-                        synchronized(holder.lock) {
-                            holder.timeline.pushPermission(id, title, command, options)
-                            holder.timeline.resolvePermission(id, "Auto-approved by rule (${allowOption.name})")
-                        }
-                        scheduleFlush(holder)
-                        scheduleSave(holder)
-                        return JsonObject().apply {
-                            add("outcome", JsonObject().apply {
-                                addProperty("outcome", "selected")
-                                addProperty("optionId", allowOption.id)
-                            })
-                        }
-                    }
-                }
-                CommandDecision.ASK -> Unit
             }
         }
 

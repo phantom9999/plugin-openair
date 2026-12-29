@@ -6,7 +6,6 @@ import com.intellij.openapi.fileChooser.FileChooser
 import com.intellij.openapi.fileChooser.FileChooserDescriptor
 import com.intellij.openapi.options.SearchableConfigurable
 import com.intellij.openapi.ui.ComboBox
-import com.intellij.openapi.ui.Messages
 import com.intellij.ui.DocumentAdapter
 import com.intellij.ui.JBSplitter
 import com.intellij.ui.components.JBCheckBox
@@ -55,14 +54,13 @@ class OpenAirCodingAgentsConfigurable : SearchableConfigurable {
 
     private data class AgentDraft(
         val id: String,
-        val isCustom: Boolean,
         val baseCommand: String,
         val baseArgs: List<String>,
         val commandAliases: List<String>,
         val installHint: String,
         val description: String,
         val hasFileOverride: Boolean,
-        var name: String,
+        val name: String,
         var customExecutable: String,
         var extraArgs: String,
         var envText: String,
@@ -79,20 +77,18 @@ class OpenAirCodingAgentsConfigurable : SearchableConfigurable {
 
         fun toSpec(): ProviderSpec {
             val exe = customExecutable.trim().ifEmpty { baseCommand }
-            val extra = OpenAirSettings.parseArgs(extraArgs)
-            val args = if (isCustom) extra else baseArgs + extra
+            val args = baseArgs + OpenAirSettings.parseArgs(extraArgs)
             return ProviderSpec(
                 id = id,
-                name = name.trim().ifEmpty { id },
+                name = name,
                 command = exe,
                 args = args,
                 env = OpenAirSettings.parseEnv(envText),
                 loginHint = "",
                 loginCommand = emptyList(),
-                commandAliases = if (isCustom) emptyList() else commandAliases,
+                commandAliases = commandAliases,
                 installHint = installHint,
-                commandOverridden = isCustom || customExecutable.trim().isNotEmpty(),
-                source = if (isCustom) "custom" else "builtin",
+                commandOverridden = customExecutable.trim().isNotEmpty(),
                 hidden = hidden,
                 hasFileOverride = hasFileOverride,
                 description = description,
@@ -184,9 +180,7 @@ class OpenAirCodingAgentsConfigurable : SearchableConfigurable {
 
     override fun isModified(): Boolean {
         val state = settings.state
-        val builtinIds = ProviderRegistry.builtinSpecs().map { it.id }.toSet()
-
-        for (draft in drafts.filter { !it.isCustom }) {
+        for (draft in drafts) {
             val saved = state.providers[draft.id] ?: OpenAirSettings.ProviderOverrideState()
             if (draft.customExecutable.trim() != saved.customExecutable.trim()) return true
             if (draft.extraArgs.trim() != saved.extraArgs.trim()) return true
@@ -194,27 +188,12 @@ class OpenAirCodingAgentsConfigurable : SearchableConfigurable {
             if (draft.hidden != saved.hidden) return true
             if (nonEmptyMap(draft.defaultOptions) != nonEmptyMap(saved.defaultOptions)) return true
         }
-
-        val savedCustoms = state.customProviders.filter { it.id.isNotBlank() && it.id !in builtinIds }
-        val draftCustoms = drafts.filter { it.isCustom }
-        if (savedCustoms.size != draftCustoms.size) return true
-        for (i in draftCustoms.indices) {
-            val d = draftCustoms[i]
-            val s = savedCustoms[i]
-            if (d.id != s.id.trim()) return true
-            if (d.name.trim() != s.name.trim()) return true
-            if (d.customExecutable.trim() != s.command.trim()) return true
-            if (d.extraArgs.trim() != s.args.trim()) return true
-            if (d.envText.trim() != s.envText.trim()) return true
-            if (d.hidden != s.hidden) return true
-            if (nonEmptyMap(d.defaultOptions) != nonEmptyMap(s.defaultOptions)) return true
-        }
         return false
     }
 
     override fun apply() {
         val state = settings.state
-        for (draft in drafts.filter { !it.isCustom }) {
+        for (draft in drafts) {
             val ov = state.providers.getOrPut(draft.id) { OpenAirSettings.ProviderOverrideState() }
             ov.customExecutable = draft.customExecutable.trim()
             ov.extraArgs = draft.extraArgs.trim()
@@ -222,20 +201,6 @@ class OpenAirCodingAgentsConfigurable : SearchableConfigurable {
             ov.hidden = draft.hidden
             ov.defaultOptions = LinkedHashMap(nonEmptyMap(draft.defaultOptions))
         }
-
-        state.customProviders = drafts.filter { it.isCustom }.map { d ->
-            OpenAirSettings.CustomProviderState(
-                id = d.id.trim(),
-                name = d.name.trim().ifEmpty { d.id.trim() },
-                command = d.customExecutable.trim(),
-                args = d.extraArgs.trim(),
-                envText = d.envText.trim(),
-                loginHint = "",
-                hidden = d.hidden,
-                defaultOptions = LinkedHashMap(nonEmptyMap(d.defaultOptions)),
-            )
-        }.toMutableList()
-
         SettingsUiKit.notifySettingsApplied(refreshProviders = true)
         probeAllAgents(refreshShellEnv = false)
     }
@@ -244,9 +209,7 @@ class OpenAirCodingAgentsConfigurable : SearchableConfigurable {
         val prevId = selectedDraft()?.id ?: lastSelectedId
         drafts.clear()
         val state = settings.state
-        val resolvedBuiltins = ProviderRegistry.listSpecs()
-            .filter { it.source == "builtin" }
-            .associateBy { it.id }
+        val resolvedBuiltins = ProviderRegistry.listSpecs().associateBy { it.id }
 
         for (base in ProviderRegistry.builtinSpecs()) {
             val ov = state.providers[base.id] ?: OpenAirSettings.ProviderOverrideState()
@@ -254,7 +217,6 @@ class OpenAirCodingAgentsConfigurable : SearchableConfigurable {
             drafts.add(
                 AgentDraft(
                     id = base.id,
-                    isCustom = false,
                     baseCommand = base.command,
                     baseArgs = base.args,
                     commandAliases = base.commandAliases,
@@ -267,29 +229,6 @@ class OpenAirCodingAgentsConfigurable : SearchableConfigurable {
                     envText = ov.envText,
                     hidden = ov.hidden,
                     defaultOptions = LinkedHashMap(ov.defaultOptions),
-                ),
-            )
-        }
-
-        val builtinIds = ProviderRegistry.builtinSpecs().map { it.id }.toSet()
-        for (cp in state.customProviders) {
-            if (cp.id.isBlank() || cp.id in builtinIds) continue
-            drafts.add(
-                AgentDraft(
-                    id = cp.id.trim(),
-                    isCustom = true,
-                    baseCommand = cp.command.trim(),
-                    baseArgs = emptyList(),
-                    commandAliases = emptyList(),
-                    installHint = "自定义 ACP Agent。",
-                    description = "",
-                    hasFileOverride = false,
-                    name = cp.name.trim().ifEmpty { cp.id.trim() },
-                    customExecutable = cp.command.trim(),
-                    extraArgs = cp.args,
-                    envText = cp.envText,
-                    hidden = cp.hidden,
-                    defaultOptions = LinkedHashMap(cp.defaultOptions),
                 ),
             )
         }
@@ -312,7 +251,7 @@ class OpenAirCodingAgentsConfigurable : SearchableConfigurable {
 
     private fun isInstalledRow(draft: AgentDraft): Boolean {
         val probe = probeStates[draft.id]
-        return probe is ProbeState.Found || draft.isCustom || draft.customExecutable.trim().isNotEmpty()
+        return probe is ProbeState.Found || draft.customExecutable.trim().isNotEmpty()
     }
 
     private fun setupAgentList() {
@@ -365,7 +304,6 @@ class OpenAirCodingAgentsConfigurable : SearchableConfigurable {
                     item.hidden -> "已隐藏"
                     probe is ProbeState.Checking -> "检测中"
                     probe is ProbeState.NotFound && !installed -> "未找到"
-                    item.isCustom -> "自定义"
                     else -> ""
                 }
                 panel.add(nameLabel, BorderLayout.CENTER)
@@ -571,13 +509,7 @@ class OpenAirCodingAgentsConfigurable : SearchableConfigurable {
 
             val headerRight = JBPanel<JBPanel<*>>(FlowLayout(FlowLayout.RIGHT, JBUI.scale(6), 0)).apply {
                 isOpaque = false
-                if (draft.isCustom) {
-                    add(
-                        JButton("删除").apply {
-                            addActionListener { deleteCustomAgent(draft) }
-                        },
-                    )
-                } else if (!isFound && AgentInstaller.canInstall(draft.id)) {
+                if (!isFound && AgentInstaller.canInstall(draft.id)) {
                     if (activeInstall != null) {
                         add(JButton("安装中…").apply { isEnabled = false })
                         add(
@@ -734,32 +666,13 @@ class OpenAirCodingAgentsConfigurable : SearchableConfigurable {
                 .addVerticalGap(JBUI.scale(10))
                 .addComponent(SettingsUiKit.sectionSeparator("启动"))
 
-            if (draft.isCustom) {
-                val nameField = JBTextField(draft.name).apply {
-                    document.addDocumentListener(object : DocumentAdapter() {
-                        override fun textChanged(e: DocumentEvent) {
-                            if (!loadingFields) {
-                                draft.name = text
-                                titleLabel.text = text.ifBlank { draft.id }
-                                agentList.repaint()
-                            }
-                        }
-                    })
-                }
-                formBuilder.addLabeledComponent("显示名称:", nameField)
-            }
-
             val cmdPreviewField = JBTextField(draft.effectiveCommand(null))
             val updatePreview = {
                 cmdPreviewField.text = draft.effectiveCommand(null)
             }
 
             val exeField = JBTextField(draft.customExecutable).apply {
-                emptyText.text = if (draft.isCustom) {
-                    "可执行文件名或绝对路径"
-                } else {
-                    "自动检测 (${draft.baseCommand})"
-                }
+                emptyText.text = "自动检测 (${draft.baseCommand})"
                 document.addDocumentListener(object : DocumentAdapter() {
                     override fun textChanged(e: DocumentEvent) {
                         if (!loadingFields) {
@@ -789,7 +702,7 @@ class OpenAirCodingAgentsConfigurable : SearchableConfigurable {
             val exeActions = JBPanel<JBPanel<*>>(FlowLayout(FlowLayout.RIGHT, JBUI.scale(2), 0)).apply {
                 isOpaque = false
                 add(browseBtn)
-                if (!draft.isCustom && draft.customExecutable.isNotBlank()) {
+                if (draft.customExecutable.isNotBlank()) {
                     add(
                         JButton("重置").apply {
                             toolTipText = "清除自定义可执行文件覆盖"
@@ -929,18 +842,5 @@ class OpenAirCodingAgentsConfigurable : SearchableConfigurable {
                 }
             }
         }
-    }
-
-    private fun deleteCustomAgent(draft: AgentDraft) {
-        val choice = Messages.showYesNoDialog(
-            rootPanel ?: detailContainer,
-            "确定删除自定义 Agent '${draft.name}' 吗？",
-            "删除自定义 Agent",
-            Messages.getQuestionIcon(),
-        )
-        if (choice != Messages.YES) return
-        drafts.removeAll { it.id == draft.id }
-        probeStates.remove(draft.id)
-        refilterList(keepSelectionId = drafts.firstOrNull()?.id)
     }
 }

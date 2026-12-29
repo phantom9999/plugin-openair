@@ -1,9 +1,6 @@
 package com.openair.acp
 
 import com.google.gson.Gson
-import com.google.gson.JsonElement
-import com.google.gson.JsonObject
-import com.google.gson.JsonParser
 import com.google.gson.reflect.TypeToken
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.PathManager
@@ -22,7 +19,6 @@ data class ProviderSpec(
     val commandAliases: List<String> = emptyList(),
     val installHint: String = "",
     val commandOverridden: Boolean = false,
-    val source: String = "builtin",
     val hidden: Boolean = false,
     val hasFileOverride: Boolean = false,
     val description: String = "",
@@ -41,7 +37,7 @@ private data class ProviderOverride(
 )
 
 /**
- * Built-in ACP harness registry for Claude Code, Codex, and AGY, plus user-defined custom ACP agents.
+ * Built-in ACP harness registry for Claude Code, Codex, and Google Antigravity.
  * Supports user overrides from both `OpenAirSettings` and `<config>/openair/providers.json`.
  */
 object ProviderRegistry {
@@ -90,9 +86,7 @@ object ProviderRegistry {
     fun listSpecs(): List<ProviderSpec> {
         val fileOverrides = loadOverrides()
         val settingsState = OpenAirSettings.instanceOrNull()?.state
-        val builtinIds = builtins.map { it.id }.toSet()
-
-        val resolvedBuiltins = builtins.map { base ->
+        return builtins.map { base ->
             applyOverrides(
                 base = base,
                 fileOverride = fileOverrides[base.id],
@@ -101,35 +95,6 @@ object ProviderRegistry {
                 defaultOverridden = false,
             )
         }
-
-        val resolvedCustoms = settingsState?.customProviders.orEmpty()
-            .filter { it.id.isNotBlank() && it.command.isNotBlank() && it.id !in builtinIds }
-            .distinctBy { it.id }
-            .map { cp ->
-                val base = ProviderSpec(
-                    id = cp.id.trim(),
-                    name = cp.name.trim().ifEmpty { cp.id.trim() },
-                    command = cp.command.trim(),
-                    args = OpenAirSettings.parseArgs(cp.args),
-                    env = OpenAirSettings.parseEnv(cp.envText),
-                    loginHint = cp.loginHint.trim(),
-                    loginCommand = emptyList(),
-                    commandAliases = emptyList(),
-                    installHint = "Custom ACP agent configured in Settings > Tools > OpenAir > Coding Agents.",
-                    commandOverridden = true,
-                    source = "custom",
-                    hidden = cp.hidden,
-                )
-                applyOverrides(
-                    base = base,
-                    fileOverride = fileOverrides[base.id],
-                    uiOverride = settingsState?.providers?.get(base.id),
-                    hasFileOverride = fileOverrides.containsKey(base.id),
-                    defaultOverridden = true,
-                )
-            }
-
-        return resolvedBuiltins + resolvedCustoms
     }
 
     private fun applyOverrides(
@@ -227,19 +192,6 @@ object ProviderRegistry {
         )
     }
 
-    fun slugifyId(name: String, existingIds: Set<String>): String {
-        val base = name.lowercase()
-            .replace(Regex("[^a-z0-9]+"), "-")
-            .trim('-')
-            .ifEmpty { "custom-agent" }
-        if (base !in existingIds) return base
-        var n = 2
-        while ("$base-$n" in existingIds) {
-            n++
-        }
-        return "$base-$n"
-    }
-
     fun formatCommandArg(arg: String): String {
         if (arg.isEmpty()) return "\"\""
         val needsQuotes = arg.any { it.isWhitespace() || it == '"' || it == '\'' }
@@ -262,104 +214,6 @@ object ProviderRegistry {
             addAll(OpenAirSettings.parseArgs(extraArgs))
         }
         return all.joinToString(" ") { formatCommandArg(it) }
-    }
-
-    /**
-     * Parses `acp.json` into custom provider entries.
-     * Supports:
-     * - `{ "agents": [ { "id": ..., "name": ..., "command": ..., "args": [...], "env": {...} } ] }`
-     * - `{ "agents": { "<id>": { "name": ..., "command": ..., ... } } }`
-     * - single agent object `{ "command": ..., "name": ..., ... }`
-     * - top-level map `{ "<id>": { "command": ..., ... } }`
-     */
-    fun importAcpJson(
-        rawJson: String,
-        existingIds: Set<String>,
-    ): List<OpenAirSettings.CustomProviderState> {
-        val trimmed = rawJson.trim()
-        if (trimmed.isEmpty()) throw IllegalArgumentException("acp.json 内容为空。")
-        val rootEl = JsonParser.parseString(trimmed)
-        if (!rootEl.isJsonObject) {
-            throw IllegalArgumentException("acp.json 根节点必须是 JSON 对象。")
-        }
-        val root = rootEl.asJsonObject
-        val takenIds = existingIds.toMutableSet()
-        val imported = mutableListOf<OpenAirSettings.CustomProviderState>()
-
-        fun parseAgentObj(fallbackId: String?, obj: JsonObject): OpenAirSettings.CustomProviderState? {
-            val cmd = obj.get("command")?.takeIf(JsonElement::isJsonPrimitive)?.asString?.trim().orEmpty()
-            if (cmd.isEmpty()) return null
-            val rawName = obj.get("name")?.takeIf(JsonElement::isJsonPrimitive)?.asString?.trim()
-                ?.takeIf { it.isNotEmpty() }
-            val rawId = obj.get("id")?.takeIf(JsonElement::isJsonPrimitive)?.asString?.trim()
-                ?.takeIf { it.isNotEmpty() }
-                ?: fallbackId?.trim()?.takeIf { it.isNotEmpty() }
-            val displayName = rawName ?: rawId ?: cmd
-            val id = if (rawId != null && rawId !in takenIds && rawId.matches(Regex("[a-z0-9][a-z0-9-_]*"))) {
-                rawId
-            } else {
-                slugifyId(rawId ?: displayName, takenIds)
-            }
-            takenIds.add(id)
-
-            val argsList = when (val argsEl = obj.get("args")) {
-                null -> emptyList()
-                else -> if (argsEl.isJsonArray) {
-                    argsEl.asJsonArray.mapNotNull { it.takeIf(JsonElement::isJsonPrimitive)?.asString }
-                } else if (argsEl.isJsonPrimitive) {
-                    OpenAirSettings.parseArgs(argsEl.asString)
-                } else {
-                    emptyList()
-                }
-            }
-            val argsStr = argsList.joinToString(" ") { formatCommandArg(it) }
-
-            val envStr = obj.get("env")?.takeIf(JsonElement::isJsonObject)?.asJsonObject
-                ?.entrySet()
-                ?.mapNotNull { (k, v) ->
-                    if (v.isJsonPrimitive) "$k=${v.asString}" else null
-                }
-                ?.joinToString("\n")
-                .orEmpty()
-
-            return OpenAirSettings.CustomProviderState(
-                id = id,
-                name = displayName,
-                command = cmd,
-                args = argsStr,
-                envText = envStr,
-            )
-        }
-
-        val agentsField = root.get("agents")
-        when {
-            agentsField != null && agentsField.isJsonArray -> {
-                for (item in agentsField.asJsonArray) {
-                    val obj = item.takeIf(JsonElement::isJsonObject)?.asJsonObject ?: continue
-                    parseAgentObj(null, obj)?.let { imported.add(it) }
-                }
-            }
-            agentsField != null && agentsField.isJsonObject -> {
-                for ((key, item) in agentsField.asJsonObject.entrySet()) {
-                    val obj = item.takeIf(JsonElement::isJsonObject)?.asJsonObject ?: continue
-                    parseAgentObj(key, obj)?.let { imported.add(it) }
-                }
-            }
-            root.has("command") -> {
-                parseAgentObj(null, root)?.let { imported.add(it) }
-            }
-            else -> {
-                for ((key, item) in root.entrySet()) {
-                    val obj = item.takeIf(JsonElement::isJsonObject)?.asJsonObject ?: continue
-                    parseAgentObj(key, obj)?.let { imported.add(it) }
-                }
-            }
-        }
-
-        if (imported.isEmpty()) {
-            throw IllegalArgumentException("未在 acp.json 中找到包含有效 command 字段的 Agent 定义。")
-        }
-        return imported
     }
 
     fun configFile(): Path = PathManager.getConfigDir().resolve("openair/providers.json")

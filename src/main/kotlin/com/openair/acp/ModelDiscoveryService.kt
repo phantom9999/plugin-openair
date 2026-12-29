@@ -48,11 +48,7 @@ class ModelDiscoveryService(private val project: Project) {
         val settingsState = OpenAirSettings.instanceOrNull()?.state
         return ProviderRegistry.listSpecs().map { spec ->
             val cached = cache[spec.id]
-            val defaults = if (spec.source == "custom") {
-                settingsState?.customProviders?.firstOrNull { it.id == spec.id }?.defaultOptions
-            } else {
-                settingsState?.providers?.get(spec.id)?.defaultOptions
-            }.orEmpty()
+            val defaults = settingsState?.providers?.get(spec.id)?.defaultOptions.orEmpty()
             val effectiveConfig = cached?.config.orEmpty().map { opt ->
                 val savedVal = defaults[opt.id]
                 if (!savedVal.isNullOrBlank() && opt.values.any { it.value == savedVal }) {

@@ -39,14 +39,11 @@ class AcpClient private constructor(
         val mcpServers = if (ephemeral) {
             JsonArray()
         } else {
-            val state = OpenAirSettings.instanceOrNull()?.state
-            val raw = state?.mcpServersJson.orEmpty()
-            val disabled = state?.disabledMcpServers?.toSet().orEmpty()
+            val raw = OpenAirSettings.instanceOrNull()?.state?.mcpServersJson.orEmpty()
             OpenAirSettings.parseMcpServers(
                 rawJson = raw,
                 allowStdio = negotiated.supportsMcpStdio,
                 allowHttp = negotiated.supportsMcpHttp,
-                disabledNames = disabled,
             )
         }
         val params = JsonObject().apply {
@@ -64,14 +61,11 @@ class AcpClient private constructor(
     }
 
     fun loadOrResumeSession(sessionId: String, cwd: Path): CompletableFuture<JsonObject> {
-        val state = OpenAirSettings.instanceOrNull()?.state
-        val raw = state?.mcpServersJson.orEmpty()
-        val disabled = state?.disabledMcpServers?.toSet().orEmpty()
+        val raw = OpenAirSettings.instanceOrNull()?.state?.mcpServersJson.orEmpty()
         val mcpServers = OpenAirSettings.parseMcpServers(
             rawJson = raw,
             allowStdio = negotiated.supportsMcpStdio,
             allowHttp = negotiated.supportsMcpHttp,
-            disabledNames = disabled,
         )
         val params = JsonObject().apply {
             addProperty("sessionId", sessionId)
