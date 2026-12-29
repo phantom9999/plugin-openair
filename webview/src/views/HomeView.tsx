@@ -5,6 +5,7 @@ import type {
   AgentImage,
   InitPayload,
   ProviderSnapshot,
+  UiSettings,
 } from "../bridge/types";
 import { ComposerInput, extractReferencedFiles } from "../components/ComposerInput";
 import { ConfigPickers, DropdownSelect } from "../components/ConfigPickers";
@@ -107,7 +108,7 @@ function ProviderPicker({
               className="oa-picker-foot-btn"
               onClick={() => {
                 setOpen(false);
-                sendToHost({ type: "openSettings" });
+                sendToHost({ type: "openSettings", section: "agents" });
               }}
             >
               <Icon name="settings" size={12} />
@@ -123,12 +124,19 @@ function ProviderPicker({
 export function HomeView({
   init,
   providers,
+  uiSettings,
 }: {
   init: InitPayload;
   providers: ProviderSnapshot[];
+  uiSettings: UiSettings;
 }) {
+  const visibleProviders = useMemo(() => {
+    const shown = providers.filter((p) => !p.hidden);
+    return shown.length > 0 ? shown : providers;
+  }, [providers]);
+
   const [selectedId, setSelectedId] = useState<string>(() => {
-    return providers.find((p) => p.installed)?.id ?? providers[0]?.id ?? "claude-acp";
+    return visibleProviders.find((p) => p.installed)?.id ?? visibleProviders[0]?.id ?? "claude-acp";
   });
   const [prompt, setPrompt] = useState("");
   const [images, setImages] = useState<AgentImage[]>([]);
@@ -139,9 +147,15 @@ export function HomeView({
   const [error, setError] = useState<string | null>(null);
 
   const selected = useMemo(
-    () => providers.find((p) => p.id === selectedId) ?? providers[0],
-    [providers, selectedId],
+    () => visibleProviders.find((p) => p.id === selectedId) ?? visibleProviders[0],
+    [visibleProviders, selectedId],
   );
+
+  useEffect(() => {
+    if (selected && selected.id !== selectedId) {
+      setSelectedId(selected.id);
+    }
+  }, [selected, selectedId]);
 
   useEffect(() => {
     if (selected?.installed && selected.config.length === 0 && !selected.discovering && !selected.error) {
@@ -237,13 +251,14 @@ export function HomeView({
           commands={selected?.commands ?? []}
           rows={3}
           disabled={submitting}
+          sendWith={uiSettings.sendWith}
           placeholder="描述一个任务。@ 引用文件，/ 运行命令"
           onSubmit={() => void handleStart()}
           toolbarLeft={
             <>
               {selected && (
                 <ProviderPicker
-                  providers={providers}
+                  providers={visibleProviders}
                   selected={selected}
                   disabled={submitting}
                   onSelect={setSelectedId}
@@ -276,7 +291,7 @@ export function HomeView({
                 type="button"
                 className="oa-send-btn"
                 aria-label="开始任务"
-                title={submitting ? "启动中…" : "开始任务 (Enter)"}
+                title={submitting ? "启动中…" : `开始任务 (${uiSettings.sendWith === "mod-enter" ? "⌘/Ctrl+Enter" : "Enter"})`}
                 disabled={(!prompt.trim() && images.length === 0) || submitting || !selected?.installed}
                 onClick={() => void handleStart()}
               >
@@ -331,7 +346,7 @@ export function HomeView({
             <button
               type="button"
               className="oa-action-link"
-              onClick={() => sendToHost({ type: "openSettings" })}
+              onClick={() => sendToHost({ type: "openSettings", section: "agents" })}
             >
               前往设置…
             </button>

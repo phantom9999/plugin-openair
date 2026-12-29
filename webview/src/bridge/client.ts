@@ -7,8 +7,19 @@ import type {
   ProjectFileMatch,
   ProviderSnapshot,
   ThemeTokens,
+  UiSettings,
   WebToHostMessage,
 } from "./types";
+
+export const DEFAULT_UI_SETTINGS: UiSettings = {
+  sendWith: "enter",
+  toolCallsDisplay: "grouped",
+  thinkingDisplay: "auto",
+  expandToolOutput: false,
+  fitWindowWidth: false,
+  showContextUsage: true,
+  showCost: false,
+};
 
 type Listener = (msg: HostToWebMessage) => void;
 
@@ -119,7 +130,7 @@ const MOCK_PROVIDERS: ProviderSnapshot[] = [
   },
   {
     id: "antigravity-acp",
-    name: "AGY",
+    name: "Google Antigravity",
     command: "agy acp",
     installed: true,
     loginHint: "Run `agy login` in a terminal.",
@@ -196,6 +207,7 @@ function handleMockMessage(msg: WebToHostMessage): void {
       entries: window.location.hash === "#new" ? null : mockEntries,
       changes: window.location.hash === "#new" ? [] : mockChanges,
       gitInfo: { isGit: true, currentBranch: "main", branches: ["main", "develop"] },
+      settings: DEFAULT_UI_SETTINGS,
       theme: dark
         ? {
             isDark: true,

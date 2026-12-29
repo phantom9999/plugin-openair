@@ -1579,6 +1579,7 @@ details[open] > summary .oa-chevron,
 }
 
 .oa-session-body {
+  position: relative;
   display: flex;
   flex: 1;
   min-height: 0;
@@ -1595,85 +1596,154 @@ details[open] > summary .oa-chevron,
   background: var(--oa-red);
 }
 
-.oa-changes-drawer {
-  width: 300px;
-  max-width: 45%;
-  flex-shrink: 0;
-  border-left: 1px solid var(--oa-border);
-  background: var(--oa-surface);
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-.oa-changes-head {
-  display: flex;
+.oa-changes-anchor {
+  position: relative;
+  display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--oa-border);
-  font-size: 12px;
 }
-.oa-changes-empty {
-  padding: 16px 12px;
-  color: var(--oa-fg-muted);
-  font-size: 12px;
+
+.oa-changes-trigger {
+  gap: 5px;
+  padding: 4px 10px;
 }
-.oa-changes-list {
-  flex: 1;
-  overflow-y: auto;
-  padding: 6px 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+
+.oa-changes-trigger-open {
+  background: var(--oa-surface-hover);
+  border-color: color-mix(in srgb, var(--oa-accent) 45%, var(--oa-border));
 }
-.oa-change-row {
-  padding: 6px 8px;
-  border-radius: var(--oa-radius-sm);
-  border: 1px solid var(--oa-border);
-  background: var(--oa-bg);
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.oa-change-info {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-.oa-change-path {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 11.5px;
-}
-.oa-change-badge {
-  width: 16px;
-  height: 16px;
-  border-radius: 3px;
-  font-size: 10px;
-  font-weight: 700;
+
+.oa-changes-count {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  background: color-mix(in srgb, var(--oa-fg-muted) 22%, transparent);
+  color: var(--oa-fg);
+}
+
+.oa-changes-drawer {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  width: 420px;
+  max-width: min(460px, calc(100vw - 24px));
+  max-height: min(360px, 60vh);
+  padding: 12px;
+  border: 1px solid var(--oa-border);
+  border-radius: 12px;
+  background: var(--oa-surface);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.24);
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow: hidden;
+}
+
+.oa-changes-section-title {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--oa-fg-muted);
+  padding: 0 2px;
+}
+
+.oa-changes-empty {
+  padding: 12px 6px;
+  color: var(--oa-fg-muted);
+  font-size: 12px;
+}
+
+.oa-changes-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.oa-change-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--oa-border);
+  background: var(--oa-bg);
+}
+
+.oa-change-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.oa-change-file-icon {
+  color: var(--oa-accent);
   flex-shrink: 0;
 }
-.oa-change-added {
-  background: color-mix(in srgb, var(--oa-green) 20%, transparent);
-  color: var(--oa-green);
+
+.oa-change-path {
+  border: none;
+  background: transparent;
+  padding: 0;
+  margin: 0;
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  color: var(--oa-fg);
 }
-.oa-change-modified {
-  background: color-mix(in srgb, var(--oa-accent) 20%, transparent);
-  color: var(--oa-accent);
+
+.oa-change-path:hover {
+  text-decoration: underline;
 }
-.oa-change-deleted {
-  background: color-mix(in srgb, var(--oa-red) 20%, transparent);
-  color: var(--oa-red);
+
+.oa-change-stat {
+  flex-shrink: 0;
 }
+
 .oa-change-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.oa-change-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: var(--oa-radius-sm);
+  background: transparent;
+  color: var(--oa-fg-muted);
+  cursor: pointer;
+  transition: background 110ms ease, color 110ms ease;
+}
+
+.oa-change-icon-btn:hover {
+  background: var(--oa-surface-hover);
+  color: var(--oa-fg);
+}
+
+.oa-change-confirm-btn {
+  padding: 2px 7px;
+  font-size: 11px;
 }
 
 .oa-findbar {
@@ -1990,4 +2060,10 @@ details[open] > summary .oa-chevron,
 .oa-stream-inner:not(.oa-finding) > .oa-entry-row {
   content-visibility: auto;
   contain-intrinsic-size: auto 96px;
+}
+
+.oa-fit-width .oa-stream-inner,
+.oa-fit-width .oa-composer-wrap,
+.oa-fit-width .oa-queue-list {
+  max-width: none;
 }

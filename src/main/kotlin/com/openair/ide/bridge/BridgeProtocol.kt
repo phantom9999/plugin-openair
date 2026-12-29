@@ -44,6 +44,16 @@ data class ThemeTokens(
     }
 }
 
+data class UiSettings(
+    val sendWith: String = "enter",
+    val toolCallsDisplay: String = "grouped",
+    val thinkingDisplay: String = "auto",
+    val expandToolOutput: Boolean = false,
+    val fitWindowWidth: Boolean = false,
+    val showContextUsage: Boolean = true,
+    val showCost: Boolean = false,
+)
+
 data class InitPayload(
     val tabKind: String,
     val taskId: String? = null,
@@ -56,6 +66,7 @@ data class InitPayload(
     val entries: List<AgentEntry>? = null,
     val changes: List<AgentChange>? = null,
     val gitInfo: GitRepoInfo? = null,
+    val settings: UiSettings = UiSettings(),
 )
 
 sealed interface WebToHostMessage {
@@ -99,7 +110,7 @@ sealed interface WebToHostMessage {
     data class OpenFile(val path: String, val line: Int?) : WebToHostMessage
     data class OpenDiff(val taskId: String, val path: String) : WebToHostMessage
     data class RollbackFile(val id: String, val taskId: String, val path: String) : WebToHostMessage
-    data object OpenSettings : WebToHostMessage
+    data class OpenSettings(val section: String? = null) : WebToHostMessage
     data object OpenNewTask : WebToHostMessage
     data class OpenSession(val taskId: String) : WebToHostMessage
     data class Unknown(val type: String) : WebToHostMessage
@@ -215,7 +226,9 @@ object BridgeProtocol {
                 taskId = obj.get("taskId")?.asString ?: "",
                 path = obj.get("path")?.asString ?: "",
             )
-            "openSettings" -> WebToHostMessage.OpenSettings
+            "openSettings" -> WebToHostMessage.OpenSettings(
+                section = obj.get("section")?.takeIf { !it.isJsonNull && it.isJsonPrimitive }?.asString,
+            )
             "openNewTask" -> WebToHostMessage.OpenNewTask
             "openSession" -> WebToHostMessage.OpenSession(
                 taskId = obj.get("taskId")?.asString ?: "",
@@ -276,6 +289,9 @@ object BridgeProtocol {
 
     fun encodeTheme(theme: ThemeTokens): String =
         gson.toJson(mapOf("type" to "theme", "payload" to theme))
+
+    fun encodeSettings(settings: UiSettings): String =
+        gson.toJson(mapOf("type" to "settings", "payload" to settings))
 
     fun encodeProviders(providers: List<ProviderSnapshot>): String =
         gson.toJson(mapOf("type" to "providers", "payload" to providers))

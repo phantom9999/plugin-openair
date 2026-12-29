@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { sendToHost } from "../bridge/client";
 import type { AgentEntry, AgentToolDiff } from "../bridge/types";
 import { AnsiText } from "./AnsiText";
@@ -84,10 +84,22 @@ function DiffBlock({ diff }: { diff: AgentToolDiff }) {
   );
 }
 
-export function ToolCard({ entry }: { entry: AgentEntry }) {
+export function ToolCard({
+  entry,
+  defaultExpanded = false,
+}: {
+  entry: AgentEntry;
+  defaultExpanded?: boolean;
+}) {
   const hasDiffs = Boolean(entry.diffs && entry.diffs.length > 0);
   const hasDetails = Boolean(entry.command || entry.output || hasDiffs);
-  const [expanded, setExpanded] = useState(() => hasDiffs);
+  const [expanded, setExpanded] = useState(() => hasDiffs || defaultExpanded);
+
+  useEffect(() => {
+    if (defaultExpanded && hasDetails) {
+      setExpanded(true);
+    }
+  }, [defaultExpanded, hasDetails]);
   const title = entry.description || entry.title || entry.command || "Tool call";
   const running = entry.status === "running" || entry.status === "pending";
   const failed = entry.status === "failed";

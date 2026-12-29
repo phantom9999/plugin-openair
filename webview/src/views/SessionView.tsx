@@ -7,6 +7,7 @@ import type {
   AgentTask,
   InitPayload,
   ProviderSnapshot,
+  UiSettings,
 } from "../bridge/types";
 import { ChangesDrawer } from "../components/ChangesDrawer";
 import { ComposerInput, extractReferencedFiles } from "../components/ComposerInput";
@@ -77,6 +78,8 @@ const EntryRow = memo(function EntryRow({
   isLast,
   busy,
   readOnly,
+  defaultThinkingOpen,
+  defaultToolExpanded,
   matchClass,
   onOpenSubagent,
   onFork,
@@ -88,6 +91,8 @@ const EntryRow = memo(function EntryRow({
   isLast: boolean;
   busy: boolean;
   readOnly: boolean;
+  defaultThinkingOpen: boolean;
+  defaultToolExpanded: boolean;
   matchClass?: string;
   onOpenSubagent: (id: string, title: string) => void;
   onFork: (idx: number) => void;
@@ -153,7 +158,13 @@ const EntryRow = memo(function EntryRow({
       );
       break;
     case "thought":
-      content = <ThinkingFold text={entry.text ?? ""} streaming={busy && isLast} />;
+      content = (
+        <ThinkingFold
+          text={entry.text ?? ""}
+          streaming={busy && isLast}
+          defaultOpen={defaultThinkingOpen}
+        />
+      );
       break;
     case "agent":
       content = (
@@ -177,7 +188,7 @@ const EntryRow = memo(function EntryRow({
       );
       break;
     case "tool":
-      content = <ToolCard entry={entry} />;
+      content = <ToolCard entry={entry} defaultExpanded={defaultToolExpanded} />;
       break;
     case "plan":
       content = <PlanCard entry={entry} />;
@@ -246,6 +257,8 @@ const ProcessGroup = memo(function ProcessGroup({
   lastEntryIdx,
   busy,
   readOnly,
+  defaultThinkingOpen,
+  defaultToolExpanded,
   hasActiveMatch,
   matchedSet,
   activeMatchEntry,
@@ -258,6 +271,8 @@ const ProcessGroup = memo(function ProcessGroup({
   lastEntryIdx: number;
   busy: boolean;
   readOnly: boolean;
+  defaultThinkingOpen: boolean;
+  defaultToolExpanded: boolean;
   hasActiveMatch: boolean;
   matchedSet: Set<number>;
   activeMatchEntry: number;
@@ -311,6 +326,8 @@ const ProcessGroup = memo(function ProcessGroup({
               isLast={index === lastEntryIdx}
               busy={busy}
               readOnly={readOnly}
+              defaultThinkingOpen={defaultThinkingOpen}
+              defaultToolExpanded={defaultToolExpanded}
               matchClass={matchClass}
               onOpenSubagent={onOpenSubagent}
               onFork={onFork}
@@ -329,6 +346,7 @@ export function SessionView({
   task,
   entries,
   changes,
+  uiSettings,
   onChangesUpdated,
 }: {
   init: InitPayload;
@@ -336,6 +354,7 @@ export function SessionView({
   task: AgentTask | null;
   entries: AgentEntry[];
   changes: AgentChange[];
+  uiSettings: UiSettings;
   onChangesUpdated: (next: AgentChange[]) => void;
 }) {
   const [draft, setDraft] = useState("");
@@ -349,6 +368,18 @@ export function SessionView({
   const [subagentEntries, setSubagentEntries] = useState<AgentEntry[]>([]);
   const [applyStatus, setApplyStatus] = useState<string | null>(null);
   const streamRef = useRef<HTMLDivElement>(null);
+  const changesAnchorRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!showChanges) return;
+    const onMouseDown = (e: MouseEvent) => {
+      if (changesAnchorRef.current && !changesAnchorRef.current.contains(e.target as Node)) {
+        setShowChanges(false);
+      }
+    };
+    document.addEventListener("mousedown", onMouseDown);
+    return () => document.removeEventListener("mousedown", onMouseDown);
+  }, [showChanges]);
 
   const busy = task
     ? task.status === "starting" || task.status === "running" || task.status === "needsInput"
@@ -432,8 +463,11 @@ export function SessionView({
   };
 
   const visibleEntries = useMemo(
-    () => (activeSubagent ? subagentEntries : entries).filter((e) => !isIgnoredWarning(e)),
-    [activeSubagent, subagentEntries, entries],
+    () =>
+      (activeSubagent ? subagentEntries : entries).filter(
+        (e) => !isIgnoredWarning(e) && !(uiSettings.thinkingDisplay === "hidden" && e.type === "thought"),
+      ),
+    [activeSubagent, subagentEntries, entries, uiSettings.thinkingDisplay],
   );
 
   const matchedIndices = useMemo(() => {
@@ -449,8 +483,8 @@ export function SessionView({
   const matchedSet = useMemo(() => new Set(matchedIndices), [matchedIndices]);
 
   const rows = useMemo(
-    () => groupConversationRows(visibleEntries, true),
-    [visibleEntries],
+    () => groupConversationRows(visibleEntries, uiSettings.toolCallsDisplay !== "expanded"),
+    [visibleEntries, uiSettings.toolCallsDisplay],
   );
 
   const activeMatchEntry = matchedIndices.length > 0
@@ -524,7 +558,7 @@ export function SessionView({
   const canAttachImages = task.capabilities?.images !== false;
 
   return (
-    <div className="oa-shell">
+    <div className={`oa-shell ${uiSettings.fitWindowWidth ? "oa-fit-width" : ""}`}>
       <header className="oa-header">
         <div className="oa-header-left">
           <span className="oa-badge oa-badge-accent">{providerName}</span>
@@ -551,14 +585,30 @@ export function SessionView({
               {applyStatus ?? (task.applied ? "重新应用改动" : "应用到主工作区")}
             </button>
           )}
-          <button
-            type="button"
-            className={`oa-btn ${showChanges ? "oa-btn-primary" : ""}`}
-            onClick={() => setShowChanges((v) => !v)}
-          >
-            <Icon name="diff" size={13} />
-            <span>更改{changes.length > 0 ? ` (${changes.length})` : ""}</span>
-          </button>
+          <div ref={changesAnchorRef} className="oa-changes-anchor">
+            <button
+              type="button"
+              className={`oa-btn oa-changes-trigger ${showChanges ? "oa-changes-trigger-open" : ""}`}
+              aria-expanded={showChanges}
+              aria-haspopup="dialog"
+              onClick={() => setShowChanges((v) => !v)}
+            >
+              <Icon name="diff" size={13} />
+              <span>更改</span>
+              {changes.length > 0 && <span className="oa-changes-count">{changes.length}</span>}
+            </button>
+            {showChanges && (
+              <ChangesDrawer
+                taskId={task.id}
+                changes={changes}
+                onChangesUpdated={onChangesUpdated}
+                onAttachFile={(path) => {
+                  setDraft((prev) => (prev.trim().length > 0 ? `${prev.trimEnd()} @${path} ` : `@${path} `));
+                }}
+                onClose={() => setShowChanges(false)}
+              />
+            )}
+          </div>
           <span className="oa-badge">{init.projectName}</span>
           <button
             type="button"
@@ -625,6 +675,8 @@ export function SessionView({
                     lastEntryIdx={lastEntryIdx}
                     busy={busy}
                     readOnly={Boolean(activeSubagent)}
+                    defaultThinkingOpen={uiSettings.thinkingDisplay === "expanded"}
+                    defaultToolExpanded={uiSettings.expandToolOutput}
                     hasActiveMatch={hasMatch}
                     matchedSet={matchedSet}
                     activeMatchEntry={activeMatchEntry}
@@ -650,6 +702,8 @@ export function SessionView({
                   isLast={idx === lastEntryIdx}
                   busy={busy}
                   readOnly={Boolean(activeSubagent)}
+                  defaultThinkingOpen={uiSettings.thinkingDisplay === "expanded"}
+                  defaultToolExpanded={uiSettings.expandToolOutput}
                   matchClass={matchClass}
                   onOpenSubagent={handleOpenSubagent}
                   onFork={handleFork}
@@ -684,15 +738,6 @@ export function SessionView({
             )}
           </div>
         </main>
-
-        {showChanges && (
-          <ChangesDrawer
-            taskId={task.id}
-            changes={changes}
-            onChangesUpdated={onChangesUpdated}
-            onClose={() => setShowChanges(false)}
-          />
-        )}
       </div>
 
       {!stickToBottom && (
@@ -745,6 +790,7 @@ export function SessionView({
             rows={1}
             disabled={task.status === "archived"}
             canAttachImages={canAttachImages}
+            sendWith={uiSettings.sendWith}
             placeholder={
               busy
                 ? "继续输入将加入队列…"
@@ -762,7 +808,9 @@ export function SessionView({
             }
             toolbarRight={
               <>
-                <ContextMeter usage={task.usage} />
+                {uiSettings.showContextUsage && (
+                  <ContextMeter usage={task.usage} showCost={uiSettings.showCost} />
+                )}
                 {busy && (
                   <button
                     type="button"
@@ -778,7 +826,11 @@ export function SessionView({
                   type="button"
                   className="oa-send-btn"
                   aria-label={busy ? "排队发送" : "发送"}
-                  title={busy ? "排队发送 (Enter)" : "发送 (Enter)"}
+                  title={
+                    busy
+                      ? `排队发送 (${uiSettings.sendWith === "mod-enter" ? "⌘/Ctrl+Enter" : "Enter"})`
+                      : `发送 (${uiSettings.sendWith === "mod-enter" ? "⌘/Ctrl+Enter" : "Enter"})`
+                  }
                   disabled={(!draft.trim() && images.length === 0) || task.status === "archived"}
                   onClick={handleSend}
                 >

@@ -14,7 +14,10 @@ import com.intellij.ui.jcef.JBCefJSQuery
 import com.openair.ide.context.ProjectFileSearchService
 import com.openair.ide.editor.OpenAirEditorService
 import com.openair.ide.editor.OpenAirVirtualFile
+import com.openair.ide.settings.OpenAirCodingAgentsConfigurable
+import com.openair.ide.settings.OpenAirGeneralConfigurable
 import com.openair.ide.settings.OpenAirSettingsConfigurable
+import com.openair.settings.OpenAirSettings
 import com.openair.session.AgentChange
 import com.openair.session.AgentEntry
 import com.openair.session.AgentPromptPayload
@@ -102,6 +105,9 @@ class WebviewBridge(
         ThemeSyncService.subscribe(this) { theme ->
             sendJson(BridgeProtocol.encodeTheme(theme))
         }
+        OpenAirSettings.addChangeListener(this) {
+            sendJson(BridgeProtocol.encodeSettings(OpenAirSettings.currentUiSettings()))
+        }
         taskManager.addListener(taskListener)
     }
 
@@ -139,12 +145,13 @@ class WebviewBridge(
                     entries = currentEntries,
                     changes = currentChanges,
                     gitInfo = gitInfo,
+                    settings = OpenAirSettings.currentUiSettings(),
                 )
                 sendJson(BridgeProtocol.encodeInit(init), immediate = true)
                 flushPending()
                 if (file.isNewTask) {
                     taskManager.providerSnapshots().forEach { p ->
-                        if (p.installed && p.config.isEmpty()) {
+                        if (p.installed && !p.hidden && p.config.isEmpty()) {
                             taskManager.discoverModels(p.id, force = false)
                         }
                     }
@@ -273,10 +280,15 @@ class WebviewBridge(
             }
 
             is WebToHostMessage.OpenSettings -> {
+                val targetClass = when (msg.section) {
+                    "general" -> OpenAirGeneralConfigurable::class.java
+                    "agents" -> OpenAirCodingAgentsConfigurable::class.java
+                    else -> OpenAirSettingsConfigurable::class.java
+                }
                 ApplicationManager.getApplication().invokeLater {
                     if (!project.isDisposed) {
                         ShowSettingsUtil.getInstance()
-                            .showSettingsDialog(project, OpenAirSettingsConfigurable::class.java)
+                            .showSettingsDialog(project, targetClass)
                     }
                 }
             }

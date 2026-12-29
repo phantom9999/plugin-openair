@@ -347,4 +347,5 @@ data class ProviderSnapshot(
     val commands: List<AgentCommand> = emptyList(),
     val discovering: Boolean = false,
     val error: String? = null,
+    val hidden: Boolean = false,
 )

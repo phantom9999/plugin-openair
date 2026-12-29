@@ -215,6 +215,16 @@ export interface AgentTask {
   updatedMs: number;
 }
 
+export interface UiSettings {
+  sendWith: "enter" | "mod-enter";
+  toolCallsDisplay: "grouped" | "expanded";
+  thinkingDisplay: "auto" | "expanded" | "hidden";
+  expandToolOutput: boolean;
+  fitWindowWidth: boolean;
+  showContextUsage: boolean;
+  showCost: boolean;
+}
+
 export interface ProviderSnapshot {
   id: string;
   name: string;
@@ -227,6 +237,7 @@ export interface ProviderSnapshot {
   commands: AgentCommand[];
   discovering: boolean;
   error?: string | null;
+  hidden?: boolean;
 }
 
 export interface InitPayload {
@@ -241,6 +252,7 @@ export interface InitPayload {
   entries?: AgentEntry[] | null;
   changes?: AgentChange[] | null;
   gitInfo?: GitRepoInfo | null;
+  settings?: UiSettings;
 }
 
 export type WebToHostMessage =
@@ -287,13 +299,17 @@ export type WebToHostMessage =
   | { type: "openFile"; path: string; line?: number | null }
   | { type: "openDiff"; taskId: string; path: string }
   | { type: "rollbackFile"; id: string; taskId: string; path: string }
-  | { type: "openSettings" }
+  | {
+      type: "openSettings";
+      section?: "general" | "agents";
+    }
   | { type: "openNewTask" }
   | { type: "openSession"; taskId: string };
 
 export type HostToWebMessage =
   | { type: "init"; payload: InitPayload }
   | { type: "theme"; payload: ThemeTokens }
+  | { type: "settings"; payload: UiSettings }
   | { type: "providers"; payload: ProviderSnapshot[] }
   | { type: "taskUpdated"; payload: AgentTask }
   | { type: "entriesUpdated"; payload: { taskId: string; entries: AgentEntry[] } }

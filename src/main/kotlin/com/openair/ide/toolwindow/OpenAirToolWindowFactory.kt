@@ -10,7 +10,6 @@ import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.Messages
-import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowFactory
 import com.intellij.ui.DocumentAdapter
@@ -72,8 +71,8 @@ class OpenAirToolWindowFactory : ToolWindowFactory, DumbAware {
         val taskManager = project.service<TaskManager>()
         val editorService = project.service<OpenAirEditorService>()
 
-        // Put compact icon-only actions directly in the CLion tool window header, matching OpenIDEA:
-        //   OpenAir           +  ⚙  ⋮  —
+        // Put compact icon-only actions in the CLion tool window header;
+        // add "Import Session…" to CLion's native gear/options menu (⋮) instead of adding a duplicate "⋮".
         val newTaskAction = object : DumbAwareAction("New Task", "Start a new OpenAir task", AllIcons.General.Add) {
             override fun actionPerformed(e: AnActionEvent) {
                 editorService.openNewTask()
@@ -90,25 +89,8 @@ class OpenAirToolWindowFactory : ToolWindowFactory, DumbAware {
                 ImportSessionsDialog(project).show()
             }
         }
-        val moreAction = object : DumbAwareAction("More", "More actions", AllIcons.Actions.More) {
-            override fun actionPerformed(e: AnActionEvent) {
-                val group = DefaultActionGroup(importAction, newTaskAction, settingsAction)
-                val popup = JBPopupFactory.getInstance().createActionGroupPopup(
-                    null,
-                    group,
-                    e.dataContext,
-                    JBPopupFactory.ActionSelectionAid.SPEEDSEARCH,
-                    true,
-                )
-                val comp = e.inputEvent?.component
-                if (comp != null) {
-                    popup.showUnderneathOf(comp)
-                } else {
-                    popup.showInFocusCenter()
-                }
-            }
-        }
-        toolWindow.setTitleActions(listOf(newTaskAction, settingsAction, moreAction))
+        toolWindow.setTitleActions(listOf(newTaskAction, settingsAction))
+        toolWindow.setAdditionalGearActions(DefaultActionGroup(importAction))
 
         val root = JBPanel<JBPanel<*>>(BorderLayout()).apply {
             border = JBUI.Borders.empty(6, 8, 8, 8)

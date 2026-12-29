@@ -9,6 +9,7 @@ import com.intellij.openapi.project.Project
 import com.openair.session.AgentCommand
 import com.openair.session.AgentConfigOption
 import com.openair.session.ProviderSnapshot
+import com.openair.settings.OpenAirSettings
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
@@ -43,24 +44,47 @@ class ModelDiscoveryService(private val project: Project) {
         loadCache()
     }
 
-    fun snapshots(): List<ProviderSnapshot> = ProviderRegistry.listSpecs().map { spec ->
-        val cached = cache[spec.id]
-        ProviderSnapshot(
-            id = spec.id,
-            name = spec.name,
-            command = spec.displayCommand(),
-            installed = ProviderRegistry.isInstalled(spec),
-            loginHint = spec.loginHint,
-            agentVersion = cached?.agentVersion,
-            protocol = cached?.protocol,
-            config = cached?.config.orEmpty(),
-            commands = cached?.commands.orEmpty(),
-            discovering = inFlight.contains(spec.id),
-            error = errors[spec.id],
-        )
+    fun snapshots(): List<ProviderSnapshot> {
+        val settingsState = OpenAirSettings.instanceOrNull()?.state
+        return ProviderRegistry.listSpecs().map { spec ->
+            val cached = cache[spec.id]
+            val defaults = if (spec.source == "custom") {
+                settingsState?.customProviders?.firstOrNull { it.id == spec.id }?.defaultOptions
+            } else {
+                settingsState?.providers?.get(spec.id)?.defaultOptions
+            }.orEmpty()
+            val effectiveConfig = cached?.config.orEmpty().map { opt ->
+                val savedVal = defaults[opt.id]
+                if (!savedVal.isNullOrBlank() && opt.values.any { it.value == savedVal }) {
+                    opt.copy(current = savedVal)
+                } else {
+                    opt
+                }
+            }
+            ProviderSnapshot(
+                id = spec.id,
+                name = spec.name,
+                command = spec.displayCommand(),
+                installed = ProviderRegistry.isInstalled(spec),
+                loginHint = spec.loginHint,
+                agentVersion = cached?.agentVersion,
+                protocol = cached?.protocol,
+                config = effectiveConfig,
+                commands = cached?.commands.orEmpty(),
+                discovering = inFlight.contains(spec.id),
+                error = errors[spec.id],
+                hidden = spec.hidden,
+            )
+        }
     }
 
+    fun isDiscovering(providerId: String): Boolean = inFlight.contains(providerId)
+
+    fun discoveryError(providerId: String): String? = errors[providerId]
+
     fun cachedConfig(providerId: String): List<AgentConfigOption> = cache[providerId]?.config.orEmpty()
+
+    fun cachedDiscovery(providerId: String): CachedDiscovery? = cache[providerId]
 
     fun discoverAsync(providerId: String, force: Boolean = false, onUpdate: () -> Unit) {
         val spec = ProviderRegistry.findSpec(providerId) ?: return

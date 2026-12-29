@@ -20,6 +20,14 @@
                                  instance="com.openair.ide.settings.OpenAirSettingsConfigurable"
                                  id="com.openair.settings"
                                  displayName="OpenAir"/>
+        <applicationConfigurable parentId="com.openair.settings"
+                                 instance="com.openair.ide.settings.OpenAirGeneralConfigurable"
+                                 id="com.openair.settings.general"
+                                 displayName="常规"/>
+        <applicationConfigurable parentId="com.openair.settings"
+                                 instance="com.openair.ide.settings.OpenAirCodingAgentsConfigurable"
+                                 id="com.openair.settings.agents"
+                                 displayName="编程智能体"/>
     </extensions>
 
     <actions>

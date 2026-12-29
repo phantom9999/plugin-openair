@@ -7,7 +7,13 @@ function formatTokens(n: number): string {
   return String(n);
 }
 
-export function ContextMeter({ usage }: { usage?: AgentUsage | null }) {
+export function ContextMeter({
+  usage,
+  showCost = false,
+}: {
+  usage?: AgentUsage | null;
+  showCost?: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
 
@@ -75,7 +81,7 @@ export function ContextMeter({ usage }: { usage?: AgentUsage | null }) {
           <div className="oa-meter-row">
             已用 {formatTokens(usage.used)} / {formatTokens(usage.size)} ({pct}%)
           </div>
-          {usage.cost && (
+          {showCost && usage.cost && (
             <div className="oa-meter-row">
               花费 {usage.cost.amount.toFixed(4)} {usage.cost.currency}
             </div>

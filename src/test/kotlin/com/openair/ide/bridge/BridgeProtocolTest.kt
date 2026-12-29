@@ -54,6 +54,15 @@ class BridgeProtocolTest {
         val applyWt = BridgeProtocol.decodeWebMessage("""{"type":"applyWorktree","id":"w-1","taskId":"t-1"}""")
         assertEquals(WebToHostMessage.ApplyWorktree("w-1", "t-1"), applyWt)
 
+        assertEquals(
+            WebToHostMessage.OpenSettings(null),
+            BridgeProtocol.decodeWebMessage("""{"type":"openSettings"}"""),
+        )
+        assertEquals(
+            WebToHostMessage.OpenSettings("agents"),
+            BridgeProtocol.decodeWebMessage("""{"type":"openSettings","section":"agents"}"""),
+        )
+
         assertEquals("src/main.cpp" to 10, BridgeProtocol.parseFileTarget("@src/main.cpp#L10-25", null))
         assertEquals("src/main.cpp" to 42, BridgeProtocol.parseFileTarget("src/main.cpp:42", null))
     }
@@ -65,6 +74,14 @@ class BridgeProtocolTest {
         assertTrue(resp.contains(""""id":"req-2""""))
         assertTrue(resp.contains(""""ok":true"""))
         assertTrue(resp.contains(""""pong":true"""))
+
+        val settingsJson = BridgeProtocol.encodeSettings(
+            UiSettings(sendWith = "mod-enter", fitWindowWidth = true, showCost = true),
+        )
+        assertTrue(settingsJson.contains(""""type":"settings""""))
+        assertTrue(settingsJson.contains(""""sendWith":"mod-enter""""))
+        assertTrue(settingsJson.contains(""""fitWindowWidth":true"""))
+        assertTrue(settingsJson.contains(""""showCost":true"""))
 
         assertEquals("#0a1b2c", ThemeTokens.colorToHex(Color(0x0A, 0x1B, 0x2C)))
     }

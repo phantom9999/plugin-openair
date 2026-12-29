@@ -60,6 +60,7 @@ export function ComposerInput({
   rows = 2,
   disabled = false,
   canAttachImages = true,
+  sendWith = "enter",
   onSubmit,
   toolbarLeft,
   toolbarRight,
@@ -73,12 +74,14 @@ export function ComposerInput({
   rows?: number;
   disabled?: boolean;
   canAttachImages?: boolean;
+  sendWith?: "enter" | "mod-enter";
   onSubmit: () => void;
   toolbarLeft?: ReactNode;
   toolbarRight?: ReactNode;
 }) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const popupRef = useRef<HTMLDivElement>(null);
   const [popup, setPopup] = useState<PopupState>(null);
   const [activeIndex, setActiveIndex] = useState(0);
   const searchTimer = useRef<number | null>(null);
@@ -101,6 +104,22 @@ export function ComposerInput({
       }
     });
   }, [value, onChange]);
+
+  useEffect(() => {
+    const container = popupRef.current;
+    if (!container || !popup) return;
+    const item = container.children[activeIndex] as HTMLElement | undefined;
+    if (!item) return;
+    const itemTop = item.offsetTop;
+    const itemBottom = itemTop + item.offsetHeight;
+    const viewTop = container.scrollTop;
+    const viewBottom = viewTop + container.clientHeight;
+    if (itemTop - 4 < viewTop) {
+      container.scrollTop = Math.max(0, itemTop - 4);
+    } else if (itemBottom + 4 > viewBottom) {
+      container.scrollTop = itemBottom + 4 - container.clientHeight;
+    }
+  }, [activeIndex, popup]);
 
   useEffect(() => {
     return () => {
@@ -216,7 +235,12 @@ export function ComposerInput({
         return;
       }
     }
-    if (e.key === "Enter" && !e.shiftKey) {
+    if (sendWith === "mod-enter") {
+      if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+        e.preventDefault();
+        onSubmit();
+      }
+    } else if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       onSubmit();
     }
@@ -248,7 +272,7 @@ export function ComposerInput({
   return (
     <div className="oa-composer-anchor">
       {popup && popup.items.length > 0 && (
-        <div className="oa-popup" role="listbox">
+        <div ref={popupRef} className="oa-popup" role="listbox">
           {popup.kind === "files"
             ? popup.items.map((item, idx) => (
                 <button

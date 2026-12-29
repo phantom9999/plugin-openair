@@ -1,54 +1,43 @@
 package com.openair.ide.settings
 
 import com.intellij.ide.DataManager
-import com.intellij.openapi.actionSystem.CommonDataKeys
-import com.intellij.openapi.application.ApplicationManager
-import com.intellij.openapi.components.service
-import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.options.SearchableConfigurable
-import com.intellij.openapi.project.Project
-import com.intellij.openapi.project.ProjectManager
-import com.intellij.openapi.ui.ComboBox
-import com.intellij.openapi.ui.Messages
-import com.intellij.ui.JBColor
-import com.intellij.ui.JBIntSpinner
+import com.intellij.openapi.options.ex.Settings
+import com.intellij.ui.components.ActionLink
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBPanel
 import com.intellij.ui.components.JBScrollPane
-import com.intellij.ui.components.JBTabbedPane
-import com.intellij.ui.components.JBTextArea
-import com.intellij.ui.components.JBTextField
 import com.intellij.util.ui.FormBuilder
 import com.intellij.util.ui.JBUI
-import com.openair.acp.ProviderRegistry
-import com.openair.acp.ProviderSpec
-import com.openair.acp.ShellEnvResolver
-import com.openair.session.TaskManager
-import com.openair.settings.OpenAirSettings
+import com.intellij.util.ui.UIUtil
 import java.awt.BorderLayout
-import java.awt.FlowLayout
-import java.awt.datatransfer.StringSelection
-import javax.swing.JButton
+import javax.swing.BorderFactory
 import javax.swing.JComponent
 
+/**
+ * Root OpenAir settings page: displays a navigable list of OpenAir configuration sub-pages,
+ * matching OpenIDEA's Agents settings tree.
+ */
 class OpenAirSettingsConfigurable : SearchableConfigurable {
-    private val settings = OpenAirSettings.instanceOrNull() ?: OpenAirSettings()
-    private val approvalCombo = ComboBox(arrayOf("Ask for approval", "Bypass approvals"))
-    private val idleSpinner = JBIntSpinner(5, 0, 1440, 1)
-
-    private class ProviderFields(
-        val spec: ProviderSpec,
-        val statusLabel: JBLabel,
-        val executableField: JBTextField,
-        val extraArgsField: JBTextField,
-        val envArea: JBTextArea,
+    private data class SubPageEntry(
+        val id: String,
+        val title: String,
+        val description: String,
     )
 
-    private val providerFields = mutableListOf<ProviderFields>()
-    private val mcpArea = JBTextArea(10, 50).apply {
-        lineWrap = false
-        emptyText.text = """{ "mcpServers": { "my-server": { "command": "npx", "args": ["-y", "..."] } } }"""
-    }
+    private val subPages = listOf(
+        SubPageEntry(
+            id = "com.openair.settings.general",
+            title = "常规",
+            description = "会话恢复、空闲释放、发送快捷键、对话显示与会话信息。",
+        ),
+        SubPageEntry(
+            id = "com.openair.settings.agents",
+            title = "编程智能体",
+            description = "管理 Claude Code、Codex 与 Google Antigravity 的 ACP 安装、版本探测、默认选项与启动参数。",
+        ),
+    )
+
     private var rootPanel: JBPanel<JBPanel<*>>? = null
 
     override fun getId(): String = "com.openair.settings"
@@ -56,192 +45,71 @@ class OpenAirSettingsConfigurable : SearchableConfigurable {
     override fun getDisplayName(): String = "OpenAir"
 
     override fun createComponent(): JComponent {
-        providerFields.clear()
-        val generalPanel = FormBuilder.createFormBuilder()
-            .addLabeledComponent("Default approval mode:", approvalCombo)
-            .addLabeledComponent("Idle release timeout (minutes, 0 = off):", idleSpinner)
-            .addComponentFillVertically(JBPanel<JBPanel<*>>(), 0)
-            .panel.apply {
-                border = JBUI.Borders.empty(8, 12)
-            }
+        val headerTitle = JBLabel("OpenAir").apply {
+            font = JBUI.Fonts.label(16f).asBold()
+        }
+        val headerDesc = SettingsUiKit.hintLabel(
+            "选择下方配置子页，或在左侧设置树中直接展开 OpenAir 进行调整。",
+        )
 
-        val tabs = JBTabbedPane()
-        for (spec in ProviderRegistry.listSpecs()) {
-            val statusLabel = JBLabel()
-            val exeField = JBTextField().apply {
-                emptyText.text = "Auto-detect (${spec.command})"
-            }
-            val argsField = JBTextField().apply {
-                emptyText.text = "Optional extra args (space-separated)"
-            }
-            val envArea = JBTextArea(4, 40).apply {
-                lineWrap = true
-                emptyText.text = "KEY=value (one per line or separated by ';')"
-            }
-            val fields = ProviderFields(spec, statusLabel, exeField, argsField, envArea)
-            providerFields.add(fields)
+        val builder = FormBuilder.createFormBuilder()
+            .addComponent(headerTitle)
+            .addVerticalGap(JBUI.scale(4))
+            .addComponent(headerDesc)
+            .addVerticalGap(JBUI.scale(12))
+            .addComponent(SettingsUiKit.sectionSeparator("配置子页"))
+            .addVerticalGap(JBUI.scale(4))
 
-            val loginBtn = JButton("Open Login in Terminal…").apply {
-                addActionListener { openLoginInTerminal(spec) }
-            }
-            val actionRow = JBPanel<JBPanel<*>>(FlowLayout(FlowLayout.LEFT, 0, 0)).apply {
-                add(loginBtn)
-            }
-
-            val form = FormBuilder.createFormBuilder()
-                .addLabeledComponent("Status:", statusLabel)
-                .addLabeledComponent("Default command:", JBLabel(spec.displayCommand()))
-                .addLabeledComponent("Custom executable:", exeField)
-                .addLabeledComponent("Extra arguments:", argsField)
-                .addLabeledComponent("Environment variables:", JBScrollPane(envArea))
-                .addLabeledComponent("Sign in:", actionRow)
-                .addComponentFillVertically(JBPanel<JBPanel<*>>(), 0)
-                .panel.apply {
-                    border = JBUI.Borders.empty(10, 12)
-                }
-            tabs.addTab(spec.name, form)
+        for (entry in subPages) {
+            builder.addComponent(buildSubPageRow(entry))
         }
 
-        val validateBtn = JButton("Validate JSON").apply {
-            addActionListener {
-                val err = OpenAirSettings.validateMcpServersJson(mcpArea.text)
-                if (err == null) {
-                    Messages.showInfoMessage(rootPanel, "MCP servers JSON is valid.", "MCP Validation")
-                } else {
-                    Messages.showErrorDialog(rootPanel, err, "Invalid MCP JSON")
-                }
-            }
-        }
-        val mcpPanel = JBPanel<JBPanel<*>>(BorderLayout(0, JBUI.scale(8))).apply {
-            border = JBUI.Borders.empty(10, 12)
-            add(JBLabel("External MCP servers passed to ACP sessions (supports stdio command/args/env and http url/headers):"), BorderLayout.NORTH)
-            add(JBScrollPane(mcpArea), BorderLayout.CENTER)
-            add(JBPanel<JBPanel<*>>(FlowLayout(FlowLayout.LEFT, 0, 0)).apply { add(validateBtn) }, BorderLayout.SOUTH)
-        }
-        tabs.addTab("MCP Servers", mcpPanel)
+        builder.addComponentFillVertically(JBPanel<JBPanel<*>>(), 0)
 
-        val root = JBPanel<JBPanel<*>>(BorderLayout(0, JBUI.scale(10))).apply {
-            add(generalPanel, BorderLayout.NORTH)
-            add(tabs, BorderLayout.CENTER)
+        val content = builder.panel.apply {
+            border = JBUI.Borders.empty(12, 16)
+        }
+        val root = JBPanel<JBPanel<*>>(BorderLayout()).apply {
+            add(
+                JBScrollPane(content).apply {
+                    border = JBUI.Borders.empty()
+                },
+                BorderLayout.CENTER,
+            )
         }
         rootPanel = root
-        reset()
         return root
     }
 
-    override fun isModified(): Boolean {
-        val state = settings.state
-        val chosenApproval = if (approvalCombo.selectedIndex == 1) {
-            OpenAirSettings.APPROVAL_BYPASS
-        } else {
-            OpenAirSettings.APPROVAL_ASK
+    private fun buildSubPageRow(entry: SubPageEntry): JBPanel<JBPanel<*>> {
+        val link = ActionLink(entry.title) {
+            navigateTo(entry.id)
+        }.apply {
+            font = JBUI.Fonts.label().asBold()
         }
-        if (state.defaultApprovalMode != chosenApproval) return true
-        if (state.idleReleaseMinutes != idleSpinner.number) return true
-        if (state.mcpServersJson.trim() != mcpArea.text.trim()) return true
+        val desc = SettingsUiKit.hintLabel(entry.description)
 
-        for (pf in providerFields) {
-            val saved = state.providers[pf.spec.id] ?: OpenAirSettings.ProviderOverrideState()
-            if (pf.executableField.text.trim() != saved.customExecutable.trim()) return true
-            if (pf.extraArgsField.text.trim() != saved.extraArgs.trim()) return true
-            if (pf.envArea.text.trim() != saved.envText.trim()) return true
-        }
-        return false
-    }
-
-    override fun apply() {
-        val state = settings.state
-        state.defaultApprovalMode = if (approvalCombo.selectedIndex == 1) {
-            OpenAirSettings.APPROVAL_BYPASS
-        } else {
-            OpenAirSettings.APPROVAL_ASK
-        }
-        state.idleReleaseMinutes = idleSpinner.number.coerceIn(0, 1440)
-        state.mcpServersJson = mcpArea.text.trim()
-        for (pf in providerFields) {
-            val ov = state.providers.getOrPut(pf.spec.id) { OpenAirSettings.ProviderOverrideState() }
-            ov.customExecutable = pf.executableField.text.trim()
-            ov.extraArgs = pf.extraArgsField.text.trim()
-            ov.envText = pf.envArea.text.trim()
-        }
-        ShellEnvResolver.refresh()
-        updateStatusLabels()
-        for (project in ProjectManager.getInstance().openProjects) {
-            if (!project.isDisposed) {
-                project.service<TaskManager>().refreshProviders()
-            }
+        return JBPanel<JBPanel<*>>(BorderLayout(0, JBUI.scale(3))).apply {
+            isOpaque = false
+            border = BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(0, 0, 1, 0, UIUtil.getBoundsColor()),
+                JBUI.Borders.empty(8, 2),
+            )
+            add(link, BorderLayout.NORTH)
+            add(desc, BorderLayout.CENTER)
         }
     }
 
-    override fun reset() {
-        val state = settings.state
-        approvalCombo.selectedIndex = if (state.defaultApprovalMode == OpenAirSettings.APPROVAL_BYPASS) 1 else 0
-        idleSpinner.number = state.idleReleaseMinutes.coerceIn(0, 1440)
-        mcpArea.text = state.mcpServersJson
-        for (pf in providerFields) {
-            val saved = state.providers[pf.spec.id] ?: OpenAirSettings.ProviderOverrideState()
-            pf.executableField.text = saved.customExecutable
-            pf.extraArgsField.text = saved.extraArgs
-            pf.envArea.text = saved.envText
-        }
-        updateStatusLabels()
+    private fun navigateTo(configurableId: String) {
+        val anchor = rootPanel ?: return
+        val settingsDialog = Settings.KEY.getData(DataManager.getInstance().getDataContext(anchor)) ?: return
+        val target = settingsDialog.find(configurableId) ?: return
+        settingsDialog.select(target)
     }
 
-    private fun updateStatusLabels() {
-        val latest = ProviderRegistry.listSpecs().associateBy { it.id }
-        for (pf in providerFields) {
-            val spec = latest[pf.spec.id] ?: pf.spec
-            val found = ProviderRegistry.findInstalledExecutable(spec)
-            if (found != null) {
-                pf.statusLabel.text = "Found: $found"
-                pf.statusLabel.foreground = JBColor(0x1a7f37, 0x3fb950)
-            } else {
-                val hint = spec.installHint.ifBlank { spec.loginHint }
-                pf.statusLabel.text = "Not found on PATH (${spec.command}). $hint"
-                pf.statusLabel.foreground = JBColor(0x9a6700, 0xd29922)
-            }
-        }
-    }
+    override fun isModified(): Boolean = false
 
-    private fun openLoginInTerminal(spec: ProviderSpec) {
-        val cmd = spec.loginCommandString().ifBlank { spec.loginHint }
-        val project = currentProject()
-        if (project != null && tryRunInTerminal(project, "OpenAir Login (${spec.name})", cmd)) {
-            return
-        }
-        CopyPasteManager.getInstance().setContents(StringSelection(cmd))
-        Messages.showInfoMessage(
-            project,
-            "Run the following command in a terminal (copied to clipboard):\n\n$cmd",
-            "Sign in to ${spec.name}",
-        )
-    }
+    override fun apply() = Unit
 
-    private fun currentProject(): Project? {
-        val root = rootPanel
-        if (root != null) {
-            val ctx = DataManager.getInstance().getDataContext(root)
-            CommonDataKeys.PROJECT.getData(ctx)?.let { return it }
-        }
-        return ProjectManager.getInstance().openProjects.firstOrNull { !it.isDisposed }
-    }
-
-    private fun tryRunInTerminal(project: Project, tabName: String, command: String): Boolean = try {
-        val managerClass = Class.forName("org.jetbrains.plugins.terminal.TerminalToolWindowManager")
-        val getInstance = managerClass.getMethod("getInstance", Project::class.java)
-        val manager = getInstance.invoke(null, project)
-        val createShell = managerClass.getMethod(
-            "createLocalShellWidget",
-            String::class.java,
-            String::class.java,
-        )
-        val widget = createShell.invoke(manager, project.basePath, tabName)
-        val execute = widget.javaClass.getMethod("executeCommand", String::class.java)
-        ApplicationManager.getApplication().invokeLater {
-            runCatching { execute.invoke(widget, command) }
-        }
-        true
-    } catch (_: Throwable) {
-        false
-    }
+    override fun reset() = Unit
 }
