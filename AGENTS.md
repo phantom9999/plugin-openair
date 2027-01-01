@@ -11,7 +11,7 @@ Hybrid architecture:
   tabs, served offline via `CefSchemeHandlerFactory` (`http://openair.local/`) with live CLion
   theme CSS variables (`--oa-*`).
 
-Stack: **Kotlin 2.5.0** · **JDK 25** (CLion 2026.3 bundled JBR) · **Gradle 9.9.4** ·
+Stack: **Kotlin 2.4.21** · **JDK 25** (CLion 2026.3 bundled JBR) · **Gradle 9.9.4** ·
 **IntelliJ Platform Gradle Plugin 2.20.1** · **CLion 2026.3+ (`sinceBuild = "263"`)** ·
 **React 19 / TypeScript 5.7 / Vite 6.x**.
 
@@ -100,5 +100,6 @@ Local IDE path is configured via `clionLocalPath` in `gradle.properties` (overri
 - **IntelliJ API nuances**:
   - Use `AllIcons.FileTypes.Archive` (there is no `AllIcons.Actions.Archive` in 2026.3).
   - Use `JBUI.Fonts.label().asBold()` (`java.awt.Font` has no `asBold()`).
-- **Kotlin 2.5 `when (subject)`**: do not write boolean expressions like `v != null` inside a `when (v)` branch (raises `CONFUSING_BRANCH_CONDITION_ERROR`); use `null -> Unit` and `else -> ...`.
+- **Kotlin stdlib & verifier compatibility**: match the Kotlin compiler/API version to CLion 2026.3's bundled `kotlin-stdlib` (`2.4.x`, avoiding Kotlin 2.5's `ThrowNoWhenBranchMatchedExceptionKt` intrinsic), and keep `jvmDefault.set(JvmDefaultMode.NO_COMPATIBILITY)` so IntelliJ Plugin Verifier does not flag synthetic default-interface stubs.
+- **Kotlin 2.4 `when (subject)`**: do not write boolean expressions like `v != null` inside a `when (v)` branch (raises `CONFUSING_BRANCH_CONDITION_ERROR`); use `null -> Unit` and `else -> ...`.
 - **Shortcuts**: keep `FocusComposerAction` (`Cmd+L` / `Ctrl+L`) and `CycleThoughtLevelAction` (`Alt+T`) enabled only when an `OpenAirChatEditor` tab is selected so CLion's editor shortcuts are never hijacked.

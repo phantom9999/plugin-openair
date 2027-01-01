@@ -2,9 +2,11 @@ package com.openair.ide.context
 
 import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.components.Service
+import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.ProjectFileIndex
 import java.nio.file.Path
+import java.util.concurrent.Callable
 
 data class ProjectFileMatch(
     val path: String,
@@ -49,23 +51,26 @@ class ProjectFileSearchService(private val project: Project) {
             return existing
         }
         val basePath = project.basePath?.let { Path.of(it).normalize() } ?: return emptyList()
-        val collected = mutableListOf<ProjectFileMatch>()
-        ReadAction.run<RuntimeException> {
+        if (project.isDisposed) return emptyList()
+        val collected = ReadAction.nonBlocking(Callable {
+            val result = mutableListOf<ProjectFileMatch>()
             val index = ProjectFileIndex.getInstance(project)
             index.iterateContent { vf ->
-                if (collected.size >= MAX_FILES) return@iterateContent false
+                ProgressManager.checkCanceled()
+                if (result.size >= MAX_FILES) return@iterateContent false
                 if (!vf.isDirectory && vf.isInLocalFileSystem) {
                     val filePath = runCatching { Path.of(vf.path).normalize() }.getOrNull()
                     if (filePath != null && filePath.startsWith(basePath)) {
                         val rel = basePath.relativize(filePath).toString().replace('\\', '/')
                         if (rel.isNotEmpty() && !rel.startsWith(".git/")) {
-                            collected.add(ProjectFileMatch(path = rel, name = vf.name))
+                            result.add(ProjectFileMatch(path = rel, name = vf.name))
                         }
                     }
                 }
                 true
             }
-        }
+            result
+        }).expireWhen { project.isDisposed }.executeSynchronously()
         val sorted = collected.sortedBy { it.path }
         cachedFiles = sorted
         cachedAtMs = now

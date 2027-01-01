@@ -20,8 +20,8 @@ import com.intellij.ui.components.JBPanel
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.JBTextField
 import com.intellij.ui.content.ContentFactory
+import com.intellij.ui.scale.JBUIScale
 import com.intellij.util.ui.JBUI
-import com.intellij.util.ui.StartupUiUtil
 import com.intellij.util.ui.UIUtil
 import com.openair.acp.ProviderRegistry
 import com.openair.ide.editor.OpenAirEditorService
@@ -441,17 +441,17 @@ private fun blend(a: Color, b: Color, ratioB: Double): Color {
 
 private fun searchSurfaceColor(): Color {
     val bg = UIUtil.getPanelBackground()
-    return if (StartupUiUtil.isDarkTheme) blend(bg, Color.WHITE, 0.05) else blend(bg, Color.BLACK, 0.04)
+    return if (!JBColor.isBright()) blend(bg, Color.WHITE, 0.05) else blend(bg, Color.BLACK, 0.04)
 }
 
 private fun selectedRowColor(): Color {
     val bg = UIUtil.getPanelBackground()
-    return if (StartupUiUtil.isDarkTheme) blend(bg, Color.WHITE, 0.11) else blend(bg, Color.BLACK, 0.08)
+    return if (!JBColor.isBright()) blend(bg, Color.WHITE, 0.11) else blend(bg, Color.BLACK, 0.08)
 }
 
 private fun hoverRowColor(): Color {
     val bg = UIUtil.getPanelBackground()
-    return if (StartupUiUtil.isDarkTheme) blend(bg, Color.WHITE, 0.06) else blend(bg, Color.BLACK, 0.04)
+    return if (!JBColor.isBright()) blend(bg, Color.WHITE, 0.06) else blend(bg, Color.BLACK, 0.04)
 }
 
 private class ChevronIcon(private val expanded: Boolean) : Icon {
@@ -462,7 +462,7 @@ private class ChevronIcon(private val expanded: Boolean) : Icon {
         val g2 = g.create() as Graphics2D
         g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
         g2.color = UIUtil.getContextHelpForeground()
-        g2.stroke = BasicStroke(JBUI.scale(1.3f), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+        g2.stroke = BasicStroke(JBUIScale.scale(1.3f), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
         val cx = x + size / 2.0
         val cy = y + size / 2.0
         val d = size * 0.24
@@ -509,7 +509,7 @@ private object ClaudeStarburstIcon : Icon {
         g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
         g2.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE)
         g2.color = Color(0xd97757)
-        g2.stroke = BasicStroke(JBUI.scale(1.45f), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+        g2.stroke = BasicStroke(JBUIScale.scale(1.45f), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
         val cx = x + size / 2.0
         val cy = y + size / 2.0
         val rInner = size * 0.08
@@ -539,7 +539,7 @@ private object CodexRingIcon : Icon {
         val g2 = g.create() as Graphics2D
         g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
         g2.color = UIUtil.getLabelForeground()
-        g2.stroke = BasicStroke(JBUI.scale(1.4f), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+        g2.stroke = BasicStroke(JBUIScale.scale(1.4f), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
         val pad = JBUI.scale(2)
         val d = size - pad * 2
         g2.drawOval(x + pad, y + pad, d, d)

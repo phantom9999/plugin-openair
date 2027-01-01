@@ -214,7 +214,7 @@ class AcpClient private constructor(
 
     companion object {
         const val CLIENT_NAME = "openair-clion"
-        const val CLIENT_VERSION = "0.1.0"
+        const val CLIENT_VERSION = "0.1.1"
         private const val INIT_TIMEOUT_SECONDS = 90L
         private const val MAX_EMBED_BYTES = 32L * 1024L
 

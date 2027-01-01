@@ -6,6 +6,7 @@ import com.intellij.openapi.components.service
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.FileEditorManagerEvent
 import com.intellij.openapi.fileEditor.FileEditorManagerListener
+import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.project.Project
 import com.openair.session.AgentTask
 import com.openair.session.TaskManager
@@ -72,8 +73,12 @@ class OpenAirEditorService(private val project: Project) {
     fun isOpenAirEditorSelected(): Boolean =
         FileEditorManager.getInstance(project).selectedEditor is OpenAirChatEditor
 
+    private fun openTab(file: OpenAirVirtualFile) {
+        OpenFileDescriptor(project, file).navigate(true)
+    }
+
     fun openNewTask() {
-        FileEditorManager.getInstance(project).openFile(newTaskFile, true)
+        openTab(newTaskFile)
     }
 
     fun openSession(taskId: String, title: String? = null, closeNewTask: Boolean = false) {
@@ -86,7 +91,7 @@ class OpenAirEditorService(private val project: Project) {
         file.displayTitle = displayTitle
         taskManager.markRead(taskId)
         val fem = FileEditorManager.getInstance(project)
-        fem.openFile(file, true)
+        openTab(file)
         fem.updateFilePresentation(file)
         if (closeNewTask && fem.isFileOpen(newTaskFile)) {
             fem.closeFile(newTaskFile)
@@ -98,7 +103,7 @@ class OpenAirEditorService(private val project: Project) {
         if (targetEditor != null) {
             val file = targetEditor.file as? OpenAirVirtualFile
             if (file != null) {
-                FileEditorManager.getInstance(project).openFile(file, true)
+                openTab(file)
             }
             targetEditor.insertContext(snippet)
             targetEditor.focusComposer()
@@ -117,7 +122,7 @@ class OpenAirEditorService(private val project: Project) {
         val editor = resolveTargetEditor(preferSession = false) ?: return
         val file = editor.file as? OpenAirVirtualFile
         if (file != null) {
-            FileEditorManager.getInstance(project).openFile(file, true)
+            openTab(file)
         }
         editor.focusComposer()
     }

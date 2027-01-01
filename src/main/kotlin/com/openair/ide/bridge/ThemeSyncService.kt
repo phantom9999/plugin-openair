@@ -7,13 +7,12 @@ import com.intellij.openapi.editor.colors.EditorColorsListener
 import com.intellij.openapi.editor.colors.EditorColorsManager
 import com.intellij.ui.JBColor
 import com.intellij.util.ui.JBUI
-import com.intellij.util.ui.StartupUiUtil
 import com.intellij.util.ui.UIUtil
 import java.awt.Color
 
 object ThemeSyncService {
     fun currentTheme(): ThemeTokens {
-        val isDark = StartupUiUtil.isDarkTheme
+        val isDark = !JBColor.isBright()
         val scheme = EditorColorsManager.getInstance().globalScheme
         val panelBg: Color = UIUtil.getPanelBackground()
         val editorBg: Color = scheme.defaultBackground
