@@ -1,0 +1,72 @@
+<p>
+  <strong>OpenAir</strong> 为 <strong>JetBrains CLion</strong> 带来现代化的多会话 AI 编程智能体工作台，
+  通过统一的 <strong>ACP（Agent Client Protocol）</strong> 协议同时驱动
+  <strong>Claude Code</strong>、<strong>Codex</strong> 与 <strong>AGY（Google Antigravity）</strong>。
+</p>
+
+<p>
+  采用混合架构设计：原生 Kotlin / Swing 侧栏与 IDE 深度集成，搭配基于 JCEF 离线加载的 React 19 / TypeScript 编辑区 Chat UI——
+  实时跟随 CLion 浅色/深色主题，且<strong>不监听任何本地网络端口</strong>。
+</p>
+
+<h3>核心特性</h3>
+<ul>
+  <li>
+    <strong>多会话侧栏（OpenAir 工具窗口）：</strong>
+    按状态自动分组管理并行任务（置顶 / 等待输入 / 失败 / 运行中 / 就绪 / 已归档），
+    支持实时搜索、未读提示与右键快捷操作（打开、重命名、置顶、归档、删除）。
+  </li>
+  <li>
+    <strong>编辑区多标签 Chat UI：</strong>
+    与源码文件同位置打开「新建任务页」与多个并行「Session」标签页，丝滑跟随 CLion 主题切换。
+  </li>
+  <li>
+    <strong>三大智能体统一 ACP v1/v2 接入：</strong>
+    通过 stdio JSON-RPC 直接调用本地 <strong>Claude Code</strong>（<code>claude-agent-acp</code>）、
+    <strong>Codex</strong>（<code>codex-acp</code>）和 <strong>AGY</strong>（<code>agy acp</code>），
+    透明协商协议版本，免发 Prompt 自动探测模型、思考强度、模式与斜杠命令。
+  </li>
+  <li>
+    <strong>丰富的交互式时间线卡片：</strong>
+    流式 Markdown（支持代码块一键复制与 <code>path:line</code> 点击跳转编辑器）、可折叠思考过程、
+    分类工具卡片（ANSI 终端输出与内联 Diff）、执行计划、内联权限审批、<code>elicitation/create</code> 表单问答、
+    Subagent 子会话下钻以及上下文用量圆环。
+  </li>
+  <li>
+    <strong>CLion 深度集成：</strong>
+    <ul>
+      <li><code>@</code> 项目文件补全（<code>ProjectFileIndex</code>）、<code>/</code> 斜杠命令补全与剪贴板图片附件粘贴。</li>
+      <li>编辑器 / Project View 右键 <strong>Send to OpenAir Agent</strong>（自动附带 <code>@relative/path#Lstart-end</code>）。</li>
+      <li>变更抽屉结合 CLion 原生 <code>DiffManager</code> 对比，支持单文件一键回滚并自动刷新 VFS。</li>
+      <li>对话内查找（<code>Cmd+F</code> / <code>Ctrl+F</code>）、消息编辑回滚、从任意回复创建分支（<code>session/fork</code>）与失败重试。</li>
+      <li><strong>Git Worktree 隔离</strong>：在独立 <code>agent/&lt;taskId&gt;</code> 工作树中执行任务，完成后一键应用回主工作区。</li>
+      <li>支持外部会话导入（<code>session/list</code>）与 MCP Servers JSON 配置透传。</li>
+    </ul>
+  </li>
+</ul>
+
+<h3>前置条件</h3>
+<ul>
+  <li><strong>CLion 2026.3+</strong>（<code>sinceBuild = "263"</code>），包含内置 JCEF 模块。</li>
+  <li>本地 <code>PATH</code> 已安装至少一个 ACP CLI（亦可在 <em>Settings &gt; Tools &gt; OpenAir</em> 自定义路径、参数与环境变量）：
+    <ul>
+      <li><strong>Claude Code：</strong><code>claude-agent-acp</code>（兼容别名：<code>claude-acp</code>、<code>claude-code-acp</code>）</li>
+      <li><strong>Codex：</strong><code>codex-acp</code></li>
+      <li><strong>AGY：</strong><code>agy acp</code>（兼容别名：<code>antigravity</code>）</li>
+    </ul>
+  </li>
+</ul>
+
+<h3>默认快捷键</h3>
+<ul>
+  <li><strong>新建 OpenAir 任务：</strong><code>Shift+Cmd+I</code>（macOS）/ <code>Ctrl+Alt+Shift+I</code>（Windows/Linux）</li>
+  <li><strong>聚焦输入框（仅 OpenAir 标签页内）：</strong><code>Cmd+L</code> / <code>Ctrl+L</code></li>
+  <li><strong>循环切换思考强度（仅 OpenAir 标签页内）：</strong><code>Alt+T</code></li>
+  <li><strong>对话内查找：</strong><code>Cmd+F</code> / <code>Ctrl+F</code></li>
+</ul>
+
+<h3>隐私与离线说明</h3>
+<p>
+  前端资源通过 <code>http://openair.local/</code> 离线提供，不开启任何本地 HTTP/WebSocket 端口；
+  所有任务历史与缓存均保存于 CLion 系统目录，不会污染你的代码仓库。
+</p>

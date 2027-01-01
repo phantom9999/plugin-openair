@@ -1,0 +1,75 @@
+<p>
+  <strong>OpenAir</strong> brings a modern, multi-session AI coding agent workspace to <strong>JetBrains CLion</strong>,
+  connecting <strong>Claude Code</strong>, <strong>Codex</strong>, and <strong>AGY (Google Antigravity)</strong>
+  through the unified <strong>Agent Client Protocol (ACP)</strong>.
+</p>
+
+<p>
+  Built with a hybrid architecture—native Kotlin/Swing integration paired with an offline React 19 / TypeScript
+  Chat UI rendered inside JCEF—OpenAir stays fast, theme-aware, and listens on <strong>zero local network ports</strong>.
+</p>
+
+<h3>Key Features</h3>
+<ul>
+  <li>
+    <strong>Multi-Session Sidebar (OpenAir Tool Window):</strong>
+    Manage parallel agent tasks grouped automatically by status
+    (<em>Pinned</em>, <em>Needs Input</em>, <em>Failed</em>, <em>Running</em>, <em>Ready</em>, <em>Archived</em>)
+    with instant search, unread indicators, and quick context actions (rename, pin, archive, delete).
+  </li>
+  <li>
+    <strong>Editor-Area Chat Tabs:</strong>
+    Open a clean <em>New Task</em> tab and multiple concurrent <em>Session</em> tabs right alongside your source files.
+    Automatically adapts to CLion light and dark themes.
+  </li>
+  <li>
+    <strong>Unified ACP v1 / v2 Support:</strong>
+    Drives <strong>Claude Code</strong> (<code>claude-agent-acp</code>), <strong>Codex</strong> (<code>codex-acp</code>),
+    and <strong>AGY</strong> (<code>agy acp</code>) over stdio JSON-RPC with transparent protocol normalization and
+    prompt-free model, effort, mode, and command discovery.
+  </li>
+  <li>
+    <strong>Rich Interactive Timeline:</strong>
+    Streaming Markdown with copyable code blocks and clickable <code>path:line</code> navigation, collapsible thinking folds,
+    categorized tool cards with ANSI output and inline diffs, execution plans, inline permission approvals,
+    structured elicitation forms, subagent drill-down, and a context usage meter.
+  </li>
+  <li>
+    <strong>Deep CLion Integration:</strong>
+    <ul>
+      <li><code>@</code> project file mentions (via <code>ProjectFileIndex</code>), <code>/</code> slash commands, and clipboard image attachments.</li>
+      <li>Right-click <strong>Send to OpenAir Agent</strong> from the Editor or Project View (automatically attaches <code>@path#Lstart-end</code>).</li>
+      <li>Changes drawer with native CLion <code>DiffManager</code> comparison and one-click file rollback with VFS refresh.</li>
+      <li>In-session find (<code>Cmd+F</code> / <code>Ctrl+F</code>), message edit &amp; rollback, branch/fork from any turn (<code>session/fork</code>), and retry.</li>
+      <li><strong>Git Worktree Isolation</strong> to run risky tasks on an isolated <code>agent/&lt;taskId&gt;</code> branch and apply changes back when ready.</li>
+      <li>External session import (<code>session/list</code>) and MCP server JSON configuration passthrough.</li>
+    </ul>
+  </li>
+</ul>
+
+<h3>Prerequisites</h3>
+<ul>
+  <li><strong>CLion 2026.3+</strong> (<code>sinceBuild = "263"</code>) with bundled JCEF.</li>
+  <li>At least one local ACP agent CLI available on your <code>PATH</code> (or configured in <em>Settings &gt; Tools &gt; OpenAir</em>):
+    <ul>
+      <li><strong>Claude Code:</strong> <code>claude-agent-acp</code> (aliases: <code>claude-acp</code>, <code>claude-code-acp</code>)</li>
+      <li><strong>Codex:</strong> <code>codex-acp</code></li>
+      <li><strong>AGY:</strong> <code>agy acp</code> (alias: <code>antigravity</code>)</li>
+    </ul>
+  </li>
+</ul>
+
+<h3>Keyboard Shortcuts</h3>
+<ul>
+  <li><strong>New OpenAir Task:</strong> <code>Shift+Cmd+I</code> (macOS) / <code>Ctrl+Alt+Shift+I</code> (Windows/Linux)</li>
+  <li><strong>Focus Composer</strong> (in OpenAir tab): <code>Cmd+L</code> / <code>Ctrl+L</code></li>
+  <li><strong>Cycle Thought Level</strong> (in OpenAir tab): <code>Alt+T</code></li>
+  <li><strong>Find in Session:</strong> <code>Cmd+F</code> / <code>Ctrl+F</code></li>
+</ul>
+
+<h3>Privacy &amp; Architecture</h3>
+<p>
+  OpenAir runs purely locally inside CLion. Webview assets are served offline via <code>http://openair.local/</code>
+  without binding any TCP port, and task history stays under CLion's system directory rather than polluting your repository.
+  All agent traffic goes directly from your IDE to the local ACP CLI binaries you configure.
+</p>

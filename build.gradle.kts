@@ -1,4 +1,5 @@
 import java.util.Properties
+import org.jetbrains.changelog.Changelog
 import org.jetbrains.intellij.platform.gradle.IntelliJPlatformType
 import org.jetbrains.kotlin.gradle.dsl.JvmDefaultMode
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
@@ -7,6 +8,7 @@ import org.jetbrains.kotlin.gradle.dsl.KotlinVersion
 plugins {
     kotlin("jvm") version "2.4.21"
     id("org.jetbrains.intellij.platform") version "2.20.1"
+    id("org.jetbrains.changelog") version "2.5.0"
 }
 
 val localProps = Properties().apply {
@@ -93,12 +95,31 @@ tasks {
     }
 }
 
+changelog {
+    version = providers.gradleProperty("pluginVersion")
+}
+
 intellijPlatform {
     pluginConfiguration {
         id = "com.openair.plugin"
         name = providers.gradleProperty("pluginName")
         version = providers.gradleProperty("pluginVersion")
-        description = "Modern Chat UI and multi-session management for coding agents (Claude Code, Codex, AGY) over ACP in CLion."
+        description = providers.fileContents(
+            layout.projectDirectory.file("docs/marketplace/description.en.html")
+        ).asText
+
+        val changelog = project.changelog
+        changeNotes = providers.gradleProperty("pluginVersion").map { pluginVersion ->
+            with(changelog) {
+                renderItem(
+                    (getOrNull(pluginVersion) ?: getUnreleased())
+                        .withHeader(false)
+                        .withEmptySections(false),
+                    Changelog.OutputType.HTML,
+                )
+            }
+        }
+
         ideaVersion {
             sinceBuild = "263"
             untilBuild = provider { null }
